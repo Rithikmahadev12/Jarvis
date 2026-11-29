@@ -121,3 +121,31 @@ def test_hold_shutdown_cleans_up_once():
     ctrl.shutdown(); ctrl.shutdown()
     ctrl._finish()
     assert stopped == ["server", "quit"] and ctrl.shutting_down
+
+
+def test_send_request_asks_first_and_types_only_after_send(monkeypatch):
+    from jarvis_cat import hands
+    ctrl = make(); ctrl.ctx_window = "tweaker - Discord"; ctrl.ctx_hwnd = 4242
+    monkeypatch.setattr(hands, "SUPPORTED", True)
+    C.hands.SUPPORTED = True
+    typed = []
+    monkeypatch.setattr(hands, "type_into", lambda h, t, e: (typed.append((h, t, e)) or (True, "sent")))
+    shown = []
+    ctrl.present = lambda item, urgent=False: shown.append(item)
+    ctrl.submit("text this person hi")
+    assert ctrl.client.sent == []                 # never went to the server
+    assert typed == []                            # nothing typed before approval
+    assert shown and "hi" in shown[0]["body"] and "tweaker - Discord" in shown[0]["body"]
+    send_cb = [cb for label, cb, _ in shown[0]["buttons"] if label == "Send"][0]
+    send_cb()
+    assert wait(lambda: typed) and typed == [(4242, "hi", True)]
+
+
+def test_parse_send_ignores_normal_requests():
+    from jarvis_cat import hands
+    assert hands.parse_send("text this person hi") == ("this person", "hi")
+    assert hands.parse_send("dm jailbroker: hey") == ("jailbroker", "hey")
+    assert hands.parse_send("text hi") == ("", "hi")
+    assert hands.parse_send("text me a summary of this") is None
+    assert hands.parse_send("what's the weather") is None
+    assert hands.parse_send("@reply") is None

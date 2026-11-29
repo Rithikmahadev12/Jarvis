@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, sysinfo
+from . import __version__, hands, sysinfo
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener
 from .pet import PetWindow
@@ -48,6 +48,7 @@ class Bridge(QObject):
     nudge = Signal(str)
     transcript = Signal(str)
     server_ready = Signal(bool, str)
+    notice = Signal(str)
 
 
 class Controller(QObject):
@@ -65,6 +66,9 @@ class Controller(QObject):
         self.stream: Optional[ApprovalStream] = None
         self.brain_ok, self.brain_msg = False, "starting"
         self.ctx_window = ""
+        self.ctx_hwnd = 0
+        self.last_reply_was_draft = False
+        self.draft_pending = False
         self.queue: list[dict] = []
         self.current: Optional[dict] = None
         self.last_nudge = ""
@@ -79,6 +83,7 @@ class Controller(QObject):
         b.nudge.connect(self.on_nudge)
         b.transcript.connect(self.on_transcript)
         b.server_ready.connect(self.on_server_ready)
+        b.notice.connect(lambda t: self.say(t, 3500))
 
         self.pet.tapped.connect(lambda: self.bubble.hide())
         self.pet.moved_to.connect(self.reposition)
@@ -226,6 +231,7 @@ class Controller(QObject):
             return
         if not self.bar.isVisible():
             self.ctx_window = sysinfo.active_window_title()   # read before the bar takes focus
+            self.ctx_hwnd = hands.foreground_window()
         self.bubble.hide()
         self.bar.show()
         self.reposition()
@@ -233,9 +239,16 @@ class Controller(QObject):
 
     def submit(self, text: str) -> None:
         wants_screen = text in CHIP_PROMPTS or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
+        sendable = hands.parse_send(text) if text not in CHIP_PROMPTS else None
+        draft_request = text == "@reply"
         text = CHIP_PROMPTS.get(text, text).strip()
         if not text:
             return
+        if sendable:
+            self.bar.hide()
+            self.propose_send(sendable[1])
+            return
+        self.draft_pending = draft_request
         if not self.brain_ok:
             self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
             return
@@ -250,6 +263,36 @@ class Controller(QObject):
             QTimer.singleShot(250, lambda: self._grab_and_send(msg))
         else:
             threading.Thread(target=self._chat_worker, args=(msg, ""), daemon=True).start()
+
+    def propose_send(self, message: str, press_enter: bool = True) -> None:
+        """Ask before the cat types anything into another app."""
+        if not hands.SUPPORTED:
+            self.say("I can only type into other apps on Windows so far.", 4500)
+            return
+        if not self.ctx_hwnd:
+            self.say("I lost track of your window. Click into the chat, then call me again.", 4500)
+            return
+        where = self.ctx_window or "your last window"
+        verb = "Type this and press Enter" if press_enter else "Type this"
+        self.present({
+            "title": "Send this?" if press_enter else "Type this in?",
+            "body": f"{verb} in:\n{where}\n\n{message}",
+            "buttons": [("Cancel", self.close_card, ""),
+                        ("Send" if press_enter else "Type it",
+                         lambda m=message, e=press_enter: self.do_send(m, e), "primary")],
+        }, urgent=True)
+
+    def do_send(self, message: str, press_enter: bool) -> None:
+        hwnd = self.ctx_hwnd
+        self.close_card()
+        threading.Thread(target=self._send_worker, args=(hwnd, message, press_enter), daemon=True).start()
+
+    def _send_worker(self, hwnd: int, message: str, press_enter: bool) -> None:
+        try:
+            ok, info = hands.type_into(hwnd, message, press_enter)
+        except Exception as exc:
+            ok, info = False, f"{type(exc).__name__}: {exc}"
+        self.bridge.notice.emit(f"Done, {self.title}." if ok else f"Couldn't, {self.title}: {info}.")
 
     def _grab_and_send(self, msg: str) -> None:
         png_b64 = ""
@@ -286,14 +329,17 @@ class Controller(QObject):
         if not self.pet.isVisible():
             return
         self.pet.talk(2.5)
+        buttons = [("Copy", lambda t=text: self.app.clipboard().setText(t), "")]
+        if kind == "reply" and self.draft_pending and hands.SUPPORTED and self.ctx_hwnd:
+            buttons.append(("Type it in", lambda t=text: self.propose_send(t, press_enter=False), ""))
+        buttons.append(("Close", self.close_card, "primary"))
+        self.draft_pending = False
         self.present({
             "title": "Jarvis" if kind == "reply" else "Something went wrong",
             "body": text,
-            "buttons": [("Copy", lambda t=text: self.app.clipboard().setText(t), ""),
-                        ("Close", self.close_card, "primary")],
+            "buttons": buttons,
         })
 
-    # ----- voice --------------------------------------------------------
     def voice_down(self) -> None:
         if self.listener:
             self.listener.start_capture()
@@ -455,3 +501,4 @@ class Controller(QObject):
     def _finish(self) -> None:
         self.server.shutdown()
         self.app.quit()
+
