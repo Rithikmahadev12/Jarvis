@@ -143,7 +143,11 @@ async function respond({ message, sessionId, userName, userTitle, memories, mood
         }
       } catch {}
     }
-    return { ...local, source: "local", needsTutor: false, tutorUnavailable: true };
+    return {
+      ...local,
+      reply: local.reply || `My thinking model isn't connected right now, ${T}. Add a Groq key on the server and restart me.`,
+      source: "local", needsTutor: false, tutorUnavailable: true,
+    };
   }
 
   // 3. Consult the tutor, live. Code requests get the dedicated coding
@@ -191,7 +195,11 @@ async function respond({ message, sessionId, userName, userTitle, memories, mood
   } catch (e) {
     console.error("[BRAIN] Tutor call failed:", e.message);
     stats.tutorFailures++;
-    return { ...local, source: "local", needsTutor: true, tutorUnavailable: true };
+    return {
+      ...local,
+      reply: local.reply || `My thinking model failed just now, ${T}: ${String(e.message || e).slice(0, 160)}. Try again in a moment.`,
+      source: "local", needsTutor: true, tutorUnavailable: true,
+    };
   }
 }
 
