@@ -125,3 +125,12 @@ def test_two_off_topic_answers_give_no_build_button_and_show_what_jarvis_said():
     n = len(ctrl.client.sent)
     ctrl.submit("yes")                                   # nothing pending, so this is an ordinary message
     assert wait(lambda: len(ctrl.client.sent) == n + 1) and "I like this idea" not in ctrl.client.sent[-1]
+
+
+def test_no_idea_card_shows_which_server_route_answered():
+    ctrl = make()
+    ctrl.client.last_route = "action=TOOL intent=earn reply=empty"
+    ctrl.client.chat = lambda msg, screen="": "Done."
+    ctrl.submit("find more ways for me to earn money")
+    assert wait(lambda: ctrl.current and ctrl.current["title"] == "No idea came back")
+    assert "[server route: action=TOOL intent=earn reply=empty]" in ctrl.current["body"]

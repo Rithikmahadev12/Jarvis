@@ -145,7 +145,10 @@ class JarvisClient:
         r = self.http.post(self.base + "/api/chat", json=body, timeout=240)
         r.raise_for_status()
         data = r.json()
-        return str(data.get("reply") or data.get("message") or "").strip() or "Done."
+        text = str(data.get("reply") or data.get("message") or "").strip()
+        self.last_route = (f"action={data.get('action')!s} intent={data.get('intent')!s} "
+                           f"reply={'empty' if not text else str(len(text)) + ' chars'}")
+        return text or "Done."
 
     def transcribe(self, wav: bytes) -> str:
         body = {"audio": base64.b64encode(wav).decode(), "mimeType": "audio/wav"}

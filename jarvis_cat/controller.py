@@ -452,10 +452,12 @@ class Controller(QObject):
     def show_no_idea(self, text: str) -> None:
         """Jarvis answered twice without a real pitch: show what it said, offer no Build it button."""
         self.pending_idea = ""
+        route = str(getattr(self.client, "last_route", "") or "")
         self.pet.talk(2.5)
         self.present({
             "title": "No idea came back",
-            "body": "Jarvis didn't return an idea, so there's nothing to build. This is what it said instead:\n\n" + text,
+            "body": ("Jarvis didn't return an idea, so there's nothing to build. This is what it said instead:\n\n" + text
+                     + (f"\n\n[server route: {route}]" if route else "")),
             "buttons": [("Copy", lambda t=text: self.app.clipboard().setText(t), ""),
                         ("Try again", lambda: (self.close_card(), self.pitch_idea()), ""),
                         ("Close", self.close_card, "primary")],
