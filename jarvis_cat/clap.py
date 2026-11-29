@@ -39,26 +39,26 @@ HANN = np.hanning(BODY_BLOCKS * BLOCK)
 BAND_EDGES = np.arange(300, 7501, 250)   # 29 bands for the flatness measure
 
 # Clap shape limits. Tuned on synthetic audio, adjustable with --test-mic.
-MAX_LOW_FRAC = 0.30              # share of energy under 500 Hz (voice, knocks)
-MIN_CENTROID = 1300.0            # Hz, below this is a thump or a vowel
-MAX_CENTROID = 4500.0            # Hz, above this is a key click or tick
-MIN_FLATNESS = 0.12              # tonal sounds (voice, whistles, snaps) sit lower
+MAX_LOW_FRAC = 0.50              # share of energy under 500 Hz (voice, knocks)
+MIN_CENTROID = 450.0             # Hz, below this is a thump or a vowel
+MAX_CENTROID = 7000.0            # Hz, above this is a key click or tick
+MIN_FLATNESS = 0.0               # tonal sounds (voice, whistles, snaps) sit lower
 MAX_TAIL = 0.25                  # tail rms must fall under this share of the peak
 MAX_PRE = 0.20                   # pre-onset rms must stay under this share of the peak
-MIN_DECAY_MS = 6.0               # ms for the burst to fall 12 dB; snaps ring shorter than this
+MIN_DECAY_MS = 2.0               # ms for the burst to fall 12 dB; snaps ring shorter than this
 MAX_LOUD_BLOCKS = 5              # blocks above 30% of peak, out of the first 10
 REJECT_HOLD_S = 0.35             # quiet needed after a rejected sound before a clap can start a pair
 PEAK_MATCH = 5.0                 # two claps may differ in loudness by at most this factor
 
 
 def decay_ms(window: np.ndarray) -> float:
-    """Milliseconds from the envelope peak until it drops under 25% of the peak."""
-    hop = SAMPLE_RATE // 1000
+    """Milliseconds from the envelope peak until it drops under 25% of the peak (2 ms steps)."""
+    hop = SAMPLE_RATE // 500                     # 2 ms windows, steady on low-pitched claps
     x = window[:int(0.06 * SAMPLE_RATE)]
     env = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, len(x) - hop, hop)])
     peak_i = int(np.argmax(env))
     below = np.nonzero(env[peak_i + 1:] < 0.25 * env[peak_i])[0]
-    return float(below[0] + 1) if below.size else 60.0
+    return float(2 * (below[0] + 1)) if below.size else 60.0
 
 
 def analyze(body: np.ndarray) -> dict:
@@ -79,15 +79,24 @@ class ClapDetector:
     def __init__(self, sensitivity: float = 1.0, min_gap: float = 0.12,
                  max_gap: float = 0.75, cooldown: float = 1.5,
                  trace: Optional[Callable[[str], None]] = None,
-                 min_decay_ms: Optional[float] = None) -> None:
+                 min_decay_ms: Optional[float] = None,
+                 profile: Optional[dict] = None) -> None:
         sens = max(0.2, float(sensitivity))
-        if min_decay_ms is None:
+        self.lim = {"low_max": MAX_LOW_FRAC, "cen_min": MIN_CENTROID, "cen_max": MAX_CENTROID,
+                    "flat_min": MIN_FLATNESS, "decay_min": MIN_DECAY_MS}
+        self.collector: Optional[Callable[[dict], None]] = None
+        if profile is None:
             try:
                 from . import config
-                min_decay_ms = float(config.load()["claps"].get("min_decay_ms", MIN_DECAY_MS))
+                claps = config.load()["claps"]
+                profile = dict(claps.get("profile") or {})
+                if "min_decay_ms" in claps:
+                    profile.setdefault("decay_min", claps["min_decay_ms"])
             except Exception:
-                min_decay_ms = MIN_DECAY_MS
-        self.min_decay_ms = min_decay_ms
+                profile = {}
+        self.lim.update({k: float(v) for k, v in profile.items() if k in self.lim})
+        if min_decay_ms is not None:
+            self.lim["decay_min"] = float(min_decay_ms)
         self.abs_peak = 0.05 / sens      # a clap must peak above this
         self.ratio = 5.0 / sens          # and exceed the noise floor by this factor
         self.min_gap, self.max_gap, self.cooldown = min_gap, max_gap, cooldown
@@ -173,21 +182,29 @@ class ClapDetector:
         info = (f"peak {peak_amp:0.2f}  centroid {f['centroid']:0.0f} Hz  low {f['low_frac']:0.2f}  "
                 f"flat {f['flatness']:0.2f}  decay {decay:0.0f} ms")
 
+        lim = self.lim
         if self._pre_rms > max(MAX_PRE * peak_rms, 2.5 * self.floor):
             return self._fail(now, f"not quiet before ({info})")
-        if f["low_frac"] > MAX_LOW_FRAC or f["centroid"] < MIN_CENTROID:
-            return self._fail(now, f"too low, voice or thump ({info})")
-        if f["centroid"] > MAX_CENTROID and f["flatness"] < 0.30:
-            return self._fail(now, f"too sharp, snap or key click ({info})")
-        if f["flatness"] < MIN_FLATNESS:
-            return self._fail(now, f"too tonal, voice or snap ({info})")
-        if decay < self.min_decay_ms:
-            return self._fail(now, f"rings too briefly, snap or tick ({info})")
         tail = float(np.max(rms[7:]))
         if tail > MAX_TAIL * peak_rms:
             return self._fail(now, f"did not die out, speech or music ({info})")
         if int(np.sum(rms > 0.3 * peak_rms)) > MAX_LOUD_BLOCKS:
             return self._fail(now, f"too long ({info})")
+
+        if self.collector is not None:           # calibration: record, never fire
+            self.collector({**f, "decay": decay, "peak": peak_amp})
+            self._state, self._settle_since = "settle", now
+            self._say(f"heard   {info}")
+            return False
+
+        if f["low_frac"] > lim["low_max"] or f["centroid"] < lim["cen_min"]:
+            return self._fail(now, f"too low, voice or thump ({info})")
+        if f["centroid"] > lim["cen_max"] and f["flatness"] < 0.30:
+            return self._fail(now, f"too sharp, snap or key click ({info})")
+        if f["flatness"] < lim["flat_min"]:
+            return self._fail(now, f"too tonal, voice or snap ({info})")
+        if decay < lim["decay_min"]:
+            return self._fail(now, f"rings too briefly, snap or tick ({info})")
 
         self._state, self._settle_since = "settle", now
         self._say(f"CLAP    {info}")
@@ -317,3 +334,71 @@ def run_mic_test(sensitivity: float, device=None) -> None:
         print()
     finally:
         listener.stop()
+
+
+def profile_from_samples(samples: list) -> dict:
+    """Turn measured claps into detector limits, with a safety margin on each side."""
+    cen = [x["centroid"] for x in samples]
+    flat = [x["flatness"] for x in samples]
+    decay = [x["decay"] for x in samples]
+    low = [x["low_frac"] for x in samples]
+    return {
+        "cen_min": round(max(200.0, 0.6 * min(cen)), 1),
+        "cen_max": round(min(7500.0, 1.5 * max(cen)), 1),
+        "flat_min": round(0.35 * min(flat), 3),
+        "decay_min": round(max(2.0, 0.6 * min(decay)), 1),
+        "low_max": round(min(0.9, max(0.15, 2.0 * max(low))), 2),
+    }
+
+
+def save_profile(profile: dict) -> str:
+    import json
+    from . import config
+    try:
+        data = json.loads(config.CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data.setdefault("claps", {})["profile"] = profile
+    config.CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return str(config.CONFIG_PATH)
+
+
+def run_calibration(sensitivity: float = 1.0, device=None, needed: int = 6) -> None:
+    """Learn what a clap sounds like on this mic. Clap once, wait a second, repeat."""
+    samples: list = []
+    listener = ClapListener(lambda: None, lambda m: print("mic error:", m),
+                            device=device, sensitivity=sensitivity,
+                            trace=lambda m: print("  " + m) if m.startswith("heard") else None)
+    listener._det.collector = samples.append
+    if not listener.start():
+        return
+    print(f"Calibration. Clap ONCE, wait about a second, clap again. {needed} claps needed.")
+    print("Stay quiet in between. No talking, no snapping. Ctrl+C to cancel.\n")
+    try:
+        deadline = time.monotonic() + 90
+        while len(samples) < needed and time.monotonic() < deadline:
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        print("\nCancelled, nothing saved.")
+        listener.stop()
+        return
+    listener.stop()
+    if len(samples) < needed:
+        print(f"\nOnly heard {len(samples)} clean claps. Try again, a bit harder or closer to the mic.")
+        return
+    profile = profile_from_samples(samples)
+    where = save_profile(profile)
+    print(f"\nSaved to {where}")
+    print("  " + "  ".join(f"{k} {v}" for k, v in profile.items()))
+    print("Now run jarvis-cat and clap twice.")
+
+
+if __name__ == "__main__":
+    import sys
+    from . import config
+    cfg = config.load()
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "test"
+    if cmd == "calibrate":
+        run_calibration(cfg["claps"]["sensitivity"], cfg["mic_device"])
+    else:
+        run_mic_test(cfg["claps"]["sensitivity"], cfg["mic_device"])
