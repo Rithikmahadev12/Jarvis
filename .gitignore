@@ -4,3 +4,6 @@ voice-server/voices/
 *.log
 wallet.json
 wallet-keys/
+
+__pycache__/
+*.pyc
