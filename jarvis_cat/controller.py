@@ -1,0 +1,412 @@
+"""The cat's brain stem: wires the pet, panels, mic and Jarvis server together."""
+
+from __future__ import annotations
+
+import os
+import random
+import threading
+import time
+from typing import Optional
+
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QMenu
+
+from . import __version__, sysinfo
+from .brain import ApprovalStream, JarvisClient, ServerManager
+from .clap import ClapListener
+from .pet import PetWindow
+from .ui import Bubble, Card, CommandBar
+
+QUIPS = [
+    "tap me to teleport",
+    "hold me to power down",
+    "all systems nominal, {t}",
+    "scanning. nothing on fire",
+    "need anything handed off?",
+    "right-click me for the menu",
+    "I'm cooking, {t}",
+]
+
+CHIP_PROMPTS = {
+    "@finish": "Look at my screen and finish what I'm working on. Use what you know about me. "
+               "Tell me what you did, and check with me before anything irreversible.",
+    "@reply": "Look at my screen and draft a reply to the conversation on it, in my voice. "
+              "Do not send anything. Just give me the draft.",
+    "@next": "Look at my screen and tell me the single most useful next step.",
+}
+
+
+class Bridge(QObject):
+    """Worker threads talk to the UI only through these queued signals."""
+    double_clap = Signal()
+    mic_error = Signal(str)
+    approval_event = Signal(str, dict)
+    reply = Signal(str, str)
+    nudge = Signal(str)
+    transcript = Signal(str)
+    server_ready = Signal(bool, str)
+
+
+class Controller(QObject):
+    def __init__(self, app: QApplication, cfg: dict) -> None:
+        super().__init__()
+        self.app, self.cfg = app, cfg
+        self.title = cfg["title"]
+        self.client = JarvisClient(cfg)
+        self.server = ServerManager(cfg)
+        self.bridge = Bridge()
+        self.pet = PetWindow(cfg["tap_ms"], cfg["hold_ms"])
+        self.bubble, self.card = Bubble(), Card()
+        self.bar = CommandBar(self.title)
+        self.listener: Optional[ClapListener] = None
+        self.stream: Optional[ApprovalStream] = None
+        self.brain_ok, self.brain_msg = False, "starting"
+        self.ctx_window = ""
+        self.queue: list[dict] = []
+        self.current: Optional[dict] = None
+        self.last_nudge = ""
+        self.last_step = 0.0
+        self.shutting_down = False
+
+        b = self.bridge
+        b.double_clap.connect(self.on_double_clap)
+        b.mic_error.connect(self.on_mic_error)
+        b.approval_event.connect(self.on_approval_event)
+        b.reply.connect(self.on_reply)
+        b.nudge.connect(self.on_nudge)
+        b.transcript.connect(self.on_transcript)
+        b.server_ready.connect(self.on_server_ready)
+
+        self.pet.tapped.connect(lambda: self.bubble.hide())
+        self.pet.moved_to.connect(self.reposition)
+        self.pet.hold_started.connect(lambda: self.say("hold to power down", 1400))
+        self.pet.hold_cancelled.connect(lambda: self.say("changed your mind?", 1400))
+        self.pet.held.connect(self.shutdown)
+        self.pet.context_requested.connect(self.show_menu)
+        self.bar.submitted.connect(self.submit)
+        self.bar.mic_down.connect(self.voice_down)
+        self.bar.mic_up.connect(self.voice_up)
+
+        self.quip_timer = QTimer(self)
+        self.quip_timer.setSingleShot(True)
+        self.quip_timer.timeout.connect(self.quip)
+        self.nudge_timer = QTimer(self)
+        self.nudge_timer.timeout.connect(self.poll_nudge)
+
+    # ----- startup ------------------------------------------------------
+    def start(self, show_now: bool, use_mic: bool) -> None:
+        threading.Thread(target=self._boot_server, daemon=True).start()
+        if use_mic:
+            self.listener = ClapListener(
+                lambda: self.bridge.double_clap.emit(),
+                lambda m: self.bridge.mic_error.emit(m),
+                device=self.cfg["mic_device"], **{k: self.cfg["claps"][k] for k in
+                                             ("sensitivity", "min_gap", "max_gap", "cooldown")})
+            if not self.listener.start():
+                self.listener = None
+        if self.cfg["proactive"]["enabled"]:
+            self.nudge_timer.start(int(self.cfg["proactive"]["poll_seconds"]) * 1000)
+        print(f"\n  jarvis-cat {__version__}")
+        print(f"  mic     : {'listening for a double clap (sensitivity %.1f)' % self.cfg['claps']['sensitivity'] if self.listener else 'off'}")
+        print("  gestures: tap the cat = teleport, hold it = shut down, right-click = menu")
+        print("  stop    : hold the cat, or Ctrl+C here\n")
+        if show_now or not self.listener:
+            self.summon()
+
+    def _boot_server(self) -> None:
+        ok, msg = self.server.ensure_running()
+        self.bridge.server_ready.emit(ok, msg)
+
+    def on_server_ready(self, ok: bool, msg: str) -> None:
+        self.brain_ok, self.brain_msg = ok, msg
+        print(f"  brain   : {msg} ({self.cfg['server_url']})" if ok else f"  brain   : OFFLINE, {msg}")
+        if ok:
+            self.stream = ApprovalStream(self.cfg["server_url"], lambda e, d: self.bridge.approval_event.emit(e, d))
+            self.stream.start()
+        elif self.pet.isVisible():
+            self.say(f"Jarvis server is offline. {msg}", 6000)
+
+    def on_mic_error(self, msg: str) -> None:
+        print(f"  mic     : unavailable ({msg}). Showing the cat now.")
+        self.listener = None
+        if not self.pet.isVisible():
+            self.summon()
+        self.say("I can't hear you, no mic access", 4000)
+
+    # ----- summon / hide -----------------------------------------------
+    def summon(self) -> None:
+        if self.pet.isVisible():
+            return
+        self.pet.summon()
+        self.pet.talk(2.5)
+        first = f"Online, {self.title}. Tap to teleport, hold to shut down."
+        self.say(first if self.brain_ok or self.brain_msg == "starting"
+                 else f"Online, but the Jarvis server is offline. {self.brain_msg}", 4200)
+        self.schedule_quip()
+        threading.Thread(target=self._load_pending, daemon=True).start()
+        QTimer.singleShot(900, self.open_bar)
+
+    def hide_cat(self) -> None:
+        for w in (self.bar, self.card, self.bubble):
+            w.hide()
+        self.quip_timer.stop()
+        self.pet.dismiss()
+
+    def on_double_clap(self) -> None:
+        if not self.pet.isVisible():
+            self.summon()
+        elif self.bar.isVisible():
+            self.bar.hide()
+        else:
+            self.open_bar()
+
+    def show_menu(self, pos) -> None:
+        menu = QMenu()
+        menu.addAction("Talk to Jarvis", self.open_bar)
+        menu.addAction("Teleport", self.pet.teleport)
+        menu.addAction("Hide (clap twice to bring me back)", self.hide_cat)
+        menu.addSeparator()
+        menu.addAction("Shut down", self.shutdown)
+        menu.exec(pos)
+
+    # ----- placing panels -------------------------------------------------
+    def reposition(self) -> None:
+        if not self.pet.isVisible():
+            return
+        anchor = self.pet.cat_rect()
+        bar_side = None
+        if self.bar.isVisible():
+            bar_side = self.bar.place_near(anchor, "below")
+        if self.card.isVisible():
+            if bar_side == "above":
+                self.card.place_near(self.bar.geometry(), "above")
+            else:
+                side = self.card.place_near(anchor, "above")
+                if side == "below" and self.bar.isVisible():
+                    self.card.place_near(self.bar.geometry(), "below")
+        if self.bubble.isVisible() and not self.card.isVisible():
+            self.bubble.place_near(anchor, "above")
+
+    def say(self, text: str, ttl: int = 3200) -> None:
+        if not self.pet.isVisible() or self.card.isVisible():
+            return
+        self.bubble.say(text.replace("{t}", self.title), ttl)
+        self.bubble.place_near(self.pet.cat_rect(), "above")
+        self.pet.talk(min(3.0, 0.8 + len(text) / 25))
+
+    def schedule_quip(self) -> None:
+        if self.cfg["quips"]:
+            self.quip_timer.start(random.randint(45_000, 110_000))
+
+    def quip(self) -> None:
+        if self.pet.isVisible() and not (self.bar.isVisible() or self.card.isVisible()):
+            self.say(random.choice(QUIPS))
+        self.schedule_quip()
+
+    # ----- command bar --------------------------------------------------
+    def open_bar(self) -> None:
+        if not self.pet.isVisible():
+            return
+        if not self.bar.isVisible():
+            self.ctx_window = sysinfo.active_window_title()   # read before the bar takes focus
+        self.bubble.hide()
+        self.bar.show()
+        self.reposition()
+        self.bar.activate()
+
+    def submit(self, text: str) -> None:
+        text = CHIP_PROMPTS.get(text, text).strip()
+        if not text:
+            return
+        if not self.brain_ok:
+            self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
+            return
+        msg = text
+        if self.ctx_window:
+            msg += f'\n[Context: the window I was in is "{self.ctx_window}"]'
+        self.bar.hide()
+        self.pet.set_working(True)
+        self.say(f"On it, {self.title}.", 2200)
+        threading.Thread(target=self._chat_worker, args=(msg,), daemon=True).start()
+
+    def _chat_worker(self, msg: str) -> None:
+        try:
+            self.bridge.reply.emit("reply", self.client.chat(msg))
+        except Exception as exc:
+            self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
+
+    def on_reply(self, kind: str, text: str) -> None:
+        self.pet.set_working(False)
+        if not self.pet.isVisible():
+            return
+        self.pet.talk(2.5)
+        self.present({
+            "title": "Jarvis" if kind == "reply" else "Something went wrong",
+            "body": text,
+            "buttons": [("Copy", lambda t=text: self.app.clipboard().setText(t), ""),
+                        ("Close", self.close_card, "primary")],
+        })
+
+    # ----- voice --------------------------------------------------------
+    def voice_down(self) -> None:
+        if self.listener:
+            self.listener.start_capture()
+        else:
+            self.say("no mic access", 2500)
+
+    def voice_up(self) -> None:
+        if not self.listener:
+            return
+        wav = self.listener.stop_capture()
+        if not wav:
+            self.say("too short, hold a bit longer", 2500)
+            return
+        self.say("listening…", 4000)
+        threading.Thread(target=self._stt_worker, args=(wav,), daemon=True).start()
+
+    def _stt_worker(self, wav: bytes) -> None:
+        try:
+            self.bridge.transcript.emit(self.client.transcribe(wav))
+        except Exception:
+            self.bridge.transcript.emit("")
+
+    def on_transcript(self, text: str) -> None:
+        if text:
+            self.submit(text)
+        else:
+            self.say("didn't catch that", 2500)
+
+    # ----- cards: replies, approvals, nudges ---------------------------
+    def present(self, item: dict, urgent: bool = False) -> None:
+        if self.current and urgent and not self.current.get("urgent"):
+            self.queue.insert(0, self.current)
+        elif self.current:
+            self.queue.append(item)
+            return
+        item["urgent"] = urgent
+        self.current = item
+        self.bubble.hide()
+        self.card.configure(item["title"], item["body"], item["buttons"],
+                            mono=item.get("mono", False), key=item.get("key"))
+        self.card.show()
+        self.reposition()
+
+    def close_card(self) -> None:
+        self.card.hide()
+        self.current = None
+        if self.queue:
+            self.present(self.queue.pop(0), urgent=False)
+
+    def _load_pending(self) -> None:
+        try:
+            self.bridge.approval_event.emit("snapshot", self.client.pending())
+        except Exception:
+            pass
+
+    def on_approval_event(self, event: str, data: dict) -> None:
+        if event == "snapshot":
+            for entry in data.get("pending", []):
+                self.add_approval(entry)
+        elif event == "approval":
+            self.add_approval(data)
+        elif event == "resolved":
+            rid = data.get("id")
+            self.queue = [q for q in self.queue if q.get("key") != rid]
+            if self.current and self.current.get("key") == rid:
+                self.close_card()
+        elif event == "step":
+            if self.pet.isVisible() and time.time() - self.last_step > 1.0 and not self.card.isVisible():
+                self.last_step = time.time()
+                self.pet.set_working(True, 2.5)
+                self.say(str(data.get("title", ""))[:90], 2200)
+
+    def add_approval(self, e: dict) -> None:
+        if not self.pet.isVisible():
+            return
+        aid = e.get("id")
+        if (self.current and self.current.get("key") == aid) or any(q.get("key") == aid for q in self.queue):
+            return
+        buttons = []
+        if e.get("options"):
+            for opt in e["options"]:
+                buttons.append((str(opt), lambda o=opt, i=aid: self.respond(i, "answer", o), ""))
+            buttons.append(("Skip", lambda i=aid: self.respond(i, "decide", "deny"), "danger"))
+        else:
+            buttons.append(("Deny", lambda i=aid: self.respond(i, "decide", "deny"), "danger"))
+            if e.get("canAlways"):
+                buttons.append(("Always", lambda i=aid: self.respond(i, "decide", "always"), ""))
+            buttons.append(("Allow", lambda i=aid: self.respond(i, "decide", "allow"), "primary"))
+        self.present({
+            "title": e.get("title") or "Jarvis needs your OK",
+            "body": e.get("detail") or "",
+            "mono": str(e.get("detail", "")).startswith("$"),
+            "key": aid, "buttons": buttons,
+        }, urgent=True)
+        self.pet.talk(2.0)
+
+    def respond(self, aid: str, how: str, value: str) -> None:
+        self.close_card()
+        threading.Thread(target=self._respond_worker, args=(aid, how, value), daemon=True).start()
+
+    def _respond_worker(self, aid: str, how: str, value: str) -> None:
+        try:
+            ok, err = (self.client.answer(aid, value) if how == "answer" else self.client.decide(aid, value))
+            if not ok:
+                self.bridge.reply.emit("error", err or "That request already expired.")
+        except Exception as exc:
+            self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
+
+    def poll_nudge(self) -> None:
+        if not (self.pet.isVisible() or self.cfg["proactive"]["wake"]) or not self.brain_ok:
+            return
+        threading.Thread(target=self._nudge_worker, daemon=True).start()
+
+    def _nudge_worker(self) -> None:
+        try:
+            text = self.client.nudge()
+            if text:
+                self.bridge.nudge.emit(text)
+        except Exception:
+            pass
+
+    def on_nudge(self, text: str) -> None:
+        if text == self.last_nudge:
+            return
+        self.last_nudge = text
+        if not self.pet.isVisible():
+            self.summon()
+        self.present({
+            "title": "Jarvis noticed",
+            "body": text,
+            "buttons": [("Not now", self.close_card, ""),
+                        ("Hand it off", lambda t=text: (self.close_card(),
+                                                        self.submit(f"Take care of this for me: {t}")), "primary")],
+        })
+
+    # ----- shutdown -----------------------------------------------------
+    def shutdown(self) -> None:
+        if self.shutting_down:
+            return
+        self.shutting_down = True
+        print("\n  powering down…")
+        if self.listener:
+            self.listener.stop()
+        if self.stream:
+            self.stream.stop()
+        for w in (self.bar, self.card):
+            w.hide()
+        self.quip_timer.stop()
+        self.nudge_timer.stop()
+        if self.pet.isVisible():
+            self.pet.set_sleeping(True)
+            self.bubble.hide()
+            self.say(f"Later, {self.title}.", 1200)
+        QTimer.singleShot(1100, self._finish)
+        failsafe = threading.Timer(8.0, lambda: os._exit(0))    # never leave the terminal hanging
+        failsafe.daemon = True                                  # but don't delay a clean exit
+        failsafe.start()
+
+    def _finish(self) -> None:
+        self.server.shutdown()
+        self.app.quit()
+

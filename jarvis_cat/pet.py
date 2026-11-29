@@ -1,0 +1,271 @@
+"""The cat's window: animation, tap to teleport, hold to shut down."""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF,
+                            QTimer, QVariantAnimation, Qt, Signal)
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+from .sprite import draw_cat
+
+W, H = 200, 210
+CAT_SIZE = 150
+CX, CY = 100, 108
+HIT_RX, HIT_RY = 58, 64
+
+
+class PetWindow(QWidget):
+    tapped = Signal()
+    hold_started = Signal()
+    hold_cancelled = Signal()
+    held = Signal()
+    context_requested = Signal(QPoint)
+    moved_to = Signal()          # fired after every landing, so panels can follow
+
+    def __init__(self, tap_ms: int = 350, hold_ms: int = 1400) -> None:
+        flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                 | Qt.WindowType.Tool | Qt.WindowType.NoDropShadowWindowHint)
+        super().__init__(None, flags)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
+        self.setFixedSize(W, H)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.tap_ms, self.hold_ms = tap_ms, hold_ms
+        self.state = "idle"
+        self._t0 = time.monotonic()
+        self._scale, self._rot, self._opacity = 1.0, 0.0, 1.0
+        self._blink = 0.0
+        self._next_blink = time.monotonic() + 2.5
+        self._twitch = 0.0
+        self._talk_until = 0.0
+        self._work_until = 0.0
+        self._sleeping = False
+        self._busy = False
+        self._particles: list[list[float]] = []   # x, y, vx, vy, life
+        self._anims: list[QVariantAnimation] = []
+
+        self._pressing = False
+        self._press_at = 0.0
+        self._hold_p = 0.0
+        self._hold_started_sent = False
+        self._hold_fired = False
+        self._shake = 0.0
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setInterval(16)
+        self._hold_timer.timeout.connect(self._hold_tick)
+
+        self._frame = QTimer(self)
+        self._frame.setInterval(33)
+        self._frame.timeout.connect(self._tick)
+
+    # ----- geometry helpers -------------------------------------------------
+    def cat_rect(self) -> QRect:
+        return QRect(self.x() + CX - 62, self.y() + CY - 70, 124, 136)
+
+    def _random_spot(self) -> QPoint:
+        screens = QGuiApplication.screens() or [QGuiApplication.primaryScreen()]
+        here = self.pos()
+        best = None
+        for _ in range(12):
+            screen = random.choices(screens, weights=[s.availableGeometry().width() for s in screens])[0]
+            g = screen.availableGeometry()
+            pt = QPoint(random.randint(g.left() + 16, max(g.left() + 16, g.right() - W - 16)),
+                        random.randint(g.top() + 16, max(g.top() + 16, g.bottom() - H - 16)))
+            best = pt
+            if (pt - here).manhattanLength() > 320:
+                break
+        return best
+
+    def default_spot(self) -> QPoint:
+        g = QGuiApplication.primaryScreen().availableGeometry()
+        return QPoint(g.right() - W - 40, g.bottom() - H - 20)
+
+    # ----- state ------------------------------------------------------------
+    def talk(self, seconds: float = 2.0) -> None:
+        self._talk_until = time.monotonic() + seconds
+
+    def set_working(self, on: bool, seconds: float = 0.0) -> None:
+        self._work_until = (time.monotonic() + seconds) if on and seconds else (1e18 if on else 0.0)
+
+    def set_sleeping(self, on: bool) -> None:
+        self._sleeping = on
+
+    # ----- animation plumbing -----------------------------------------------
+    def _anim(self, start: float, end: float, ms: int, setter, curve, done=None) -> None:
+        a = QVariantAnimation(self)
+        a.setStartValue(float(start))
+        a.setEndValue(float(end))
+        a.setDuration(ms)
+        a.setEasingCurve(curve)
+        a.valueChanged.connect(lambda v: setter(float(v)))
+        if done:
+            a.finished.connect(done)
+        a.finished.connect(lambda: self._anims.remove(a) if a in self._anims else None)
+        self._anims.append(a)
+        a.start(QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def _set_scale(self, v: float) -> None:
+        self._scale = v
+        self.update()
+
+    def _set_rot(self, v: float) -> None:
+        self._rot = v
+
+    def _burst(self, n: int = 22) -> None:
+        for _ in range(n):
+            ang = random.uniform(0, math.tau)
+            speed = random.uniform(40, 150)
+            self._particles.append([CX, CY, math.cos(ang) * speed, math.sin(ang) * speed, 1.0])
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        t = now - self._t0
+        if now >= self._next_blink:
+            self._blink = 1.0
+            self._next_blink = now + random.uniform(2.0, 5.5)
+            if random.random() < 0.35:
+                self._twitch = 1.0
+        self._blink = max(0.0, self._blink - 0.22)
+        self._twitch = max(0.0, self._twitch - 0.06)
+        for p in self._particles:
+            p[0] += p[2] * 0.033
+            p[1] += p[3] * 0.033
+            p[4] -= 0.05
+        self._particles = [p for p in self._particles if p[4] > 0]
+        self.update()
+
+    def current_state(self) -> str:
+        now = time.monotonic()
+        if self._sleeping:
+            return "sleep"
+        if now < self._work_until:
+            return "work"
+        if now < self._talk_until:
+            return "talk"
+        return "idle"
+
+    # ----- show / hide / teleport -------------------------------------------
+    def summon(self, spot: QPoint | None = None) -> None:
+        self.move(spot or self.default_spot())
+        self._sleeping = False
+        self._scale, self._rot = 0.0, 0.0
+        self.show()
+        self.raise_()
+        self._frame.start()
+        self._burst(26)
+        self._anim(0, 1, 420, self._set_scale, QEasingCurve(QEasingCurve.Type.OutBack),
+                   done=self.moved_to.emit)
+
+    def dismiss(self, then=None) -> None:
+        def finish() -> None:
+            self.hide()
+            self._frame.stop()
+            if then:
+                then()
+        self._anim(self._scale, 0, 260, self._set_scale, QEasingCurve(QEasingCurve.Type.InBack), done=finish)
+
+    def teleport(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self._burst(20)
+
+        def land() -> None:
+            self.move(self._random_spot())
+            self._burst(26)
+            self._rot = 0.0
+            self.moved_to.emit()
+            self._anim(0, 1, 320, self._set_scale, QEasingCurve(QEasingCurve.Type.OutBack),
+                       done=self._unbusy)
+
+        self._anim(self._scale, 0, 190, self._set_scale, QEasingCurve(QEasingCurve.Type.InBack), done=land)
+        self._anim(0, 200, 190, self._set_rot, QEasingCurve(QEasingCurve.Type.InQuad))
+
+    def _unbusy(self) -> None:
+        self._busy = False
+        self.moved_to.emit()
+
+    # ----- painting ---------------------------------------------------------
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        for x, y, _vx, _vy, life in self._particles:
+            c = QColor(0, 229, 255, int(230 * max(life, 0)))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            p.drawEllipse(QPointF(x, y), 2 + 4 * life, 2 + 4 * life)
+
+        p.save()
+        p.translate(CX + self._shake, CY)
+        p.rotate(self._rot)
+        p.scale(max(self._scale, 0.001), max(self._scale, 0.001))
+        draw_cat(p, CAT_SIZE, time.monotonic() - self._t0, self.current_state(),
+                 blink=self._blink, talk=0.5 + 0.5 * math.sin(time.monotonic() * 14)
+                 if self.current_state() == "talk" else 0.0, twitch=self._twitch)
+        p.restore()
+
+        if self._hold_p > 0:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            pen = QPen(QColor(255, 90, 110) if self._hold_p > 0.85 else QColor(0, 229, 255), 5,
+                       Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(pen)
+            ring = QRectF(CX - 84, CY - 88, 168, 176)
+            p.drawArc(ring, 90 * 16, -int(360 * 16 * self._hold_p))
+
+    # ----- mouse: tap = teleport, hold = shut down ---------------------------
+    def _hit(self, pos: QPointF) -> bool:
+        dx, dy = (pos.x() - CX) / HIT_RX, (pos.y() - CY) / HIT_RY
+        return dx * dx + dy * dy <= 1.0
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.RightButton and self._hit(event.position()):
+            self.context_requested.emit(event.globalPosition().toPoint())
+            return
+        if event.button() != Qt.MouseButton.LeftButton or not self._hit(event.position()) or self._busy:
+            return
+        self._pressing = True
+        self._press_at = time.monotonic()
+        self._hold_started_sent = False
+        self._hold_fired = False
+        self._hold_timer.start()
+
+    def _hold_tick(self) -> None:
+        elapsed = (time.monotonic() - self._press_at) * 1000
+        if elapsed <= self.tap_ms:
+            return
+        if not self._hold_started_sent:
+            self._hold_started_sent = True
+            self.hold_started.emit()
+        self._hold_p = min(1.0, (elapsed - self.tap_ms) / max(1, self.hold_ms - self.tap_ms))
+        self._shake = math.sin(elapsed / 16.0) * 3.5 * self._hold_p
+        if self._hold_p >= 1.0 and not self._hold_fired:
+            self._hold_fired = True
+            self._hold_timer.stop()
+            self._shake = 0.0
+            self.held.emit()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or not self._pressing:
+            return
+        self._pressing = False
+        self._hold_timer.stop()
+        elapsed = (time.monotonic() - self._press_at) * 1000
+        fired = self._hold_fired
+        self._hold_p, self._shake = (1.0 if fired else 0.0), 0.0
+        if fired:
+            return
+        if elapsed <= self.tap_ms:
+            self.tapped.emit()
+            self.teleport()
+        else:
+            self.hold_cancelled.emit()
+        self.update()

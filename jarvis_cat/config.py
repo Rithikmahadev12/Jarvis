@@ -1,0 +1,80 @@
+"""Settings. Defaults first, then ~/.jarvis-cat.json, then environment."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+
+CONFIG_PATH = Path.home() / ".jarvis-cat.json"
+LOG_DIR = Path.home() / ".jarvis-cat"
+
+DEFAULTS: dict = {
+    "server_url": "http://localhost:3000",
+    "spawn_server": True,
+    "user": "",            # Jarvis profile key. Empty means owner.username from config.json
+    "title": "Sir",
+    "session_id": "jarvis-cat",
+    "claps": {
+        "sensitivity": 1.0,   # higher = easier to trigger
+        "min_gap": 0.12,      # seconds between the two claps, lower bound
+        "max_gap": 0.75,      # seconds between the two claps, upper bound
+        "cooldown": 1.5,      # dead time after a successful double clap
+    },
+    "mic_device": None,       # sounddevice index or name; None = system default
+    "tap_ms": 350,            # release before this = tap (teleport)
+    "hold_ms": 1400,          # keep holding this long = shut down
+    "proactive": {
+        "enabled": True,
+        "poll_seconds": 90,
+        "wake": False,        # True lets a nudge summon the cat on its own
+    },
+    "quips": True,
+}
+
+
+def repo_root() -> Path:
+    """Folder that holds server.js. JARVIS_HOME wins, else walk up from here."""
+    env = os.environ.get("JARVIS_HOME")
+    if env and (Path(env) / "server.js").exists():
+        return Path(env)
+    here = Path(__file__).resolve().parent
+    for candidate in (here.parent, *here.parents):
+        if (candidate / "server.js").exists():
+            return candidate
+    return here.parent
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def _owner_from_repo() -> str:
+    try:
+        data = json.loads((repo_root() / "config.json").read_text(encoding="utf-8"))
+        return str(data.get("owner", {}).get("username", "")).strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def load() -> dict:
+    cfg = copy.deepcopy(DEFAULTS)
+    try:
+        _merge(cfg, json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        pass
+    if os.environ.get("JARVIS_URL"):
+        cfg["server_url"] = os.environ["JARVIS_URL"].rstrip("/")
+    if os.environ.get("JARVIS_USER"):
+        cfg["user"] = os.environ["JARVIS_USER"]
+    if not cfg["user"]:
+        cfg["user"] = _owner_from_repo()
+    cfg["user"] = cfg["user"].strip().lower()
+    cfg["server_url"] = cfg["server_url"].rstrip("/")
+    return cfg

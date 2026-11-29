@@ -1,0 +1,205 @@
+"""Everything that talks to the Jarvis server. No Qt in here."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+import requests
+
+from . import config
+
+
+class ServerManager:
+    """Make sure a Jarvis server is up. Only kills what it started itself."""
+
+    def __init__(self, cfg: dict) -> None:
+        self.cfg = cfg
+        self.proc: Optional[subprocess.Popen] = None
+        self.spawned = False
+
+    def is_up(self) -> bool:
+        for path in ("/health", "/api/status"):
+            try:
+                requests.get(self.cfg["server_url"] + path, timeout=1.5)
+                return True            # any HTTP answer means something is listening
+            except requests.RequestException:
+                continue
+        return False
+
+    def ensure_running(self, wait_s: int = 45) -> tuple[bool, str]:
+        if self.is_up():
+            return True, "attached to the running Jarvis server"
+        if not self.cfg.get("spawn_server", True):
+            return False, "Jarvis server is not running"
+        node = shutil.which("node")
+        root = config.repo_root()
+        if not node:
+            return False, "Node.js not found on PATH"
+        if not (root / "server.js").exists():
+            return False, f"server.js not found in {root}"
+
+        port = self.cfg["server_url"].rsplit(":", 1)[-1].split("/")[0]
+        env = dict(os.environ, PORT=port if port.isdigit() else "3000")
+        env.setdefault("SANDBOX_PREWARM", "0")   # don't boot a cloud desktop on every cat launch
+        config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+        log = open(config.LOG_DIR / "server.log", "ab")
+        kwargs: dict = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+        self.proc = subprocess.Popen([node, "server.js"], cwd=root, env=env,
+                                     stdout=log, stderr=log, stdin=subprocess.DEVNULL, **kwargs)
+        self.spawned = True
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                return False, f"server exited with code {self.proc.returncode} (see {config.LOG_DIR / 'server.log'})"
+            if self.is_up():
+                return True, "started the Jarvis server"
+            time.sleep(0.5)
+        return False, "server took too long to start"
+
+    def shutdown(self) -> None:
+        if not (self.spawned and self.proc and self.proc.poll() is None):
+            return
+        try:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"],
+                               capture_output=True, timeout=5)
+            else:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+
+
+class JarvisClient:
+    def __init__(self, cfg: dict) -> None:
+        self.cfg = cfg
+        self.base = cfg["server_url"]
+        self.http = requests.Session()
+
+    def _tz(self) -> str:
+        try:
+            return time.tzname[0] if os.environ.get("TZ") is None else os.environ["TZ"]
+        except Exception:
+            return "UTC"
+
+    def chat(self, message: str) -> str:
+        body = {
+            "message": message,
+            "sessionId": self.cfg["session_id"],
+            "userName": self.cfg["user"] or "user",
+            "userTitle": self.cfg["title"],
+            "userTimezone": self._tz(),
+            "source": "cat",
+        }
+        r = self.http.post(self.base + "/api/chat", json=body, timeout=240)
+        r.raise_for_status()
+        data = r.json()
+        return str(data.get("reply") or data.get("message") or "").strip() or "Done."
+
+    def transcribe(self, wav: bytes) -> str:
+        body = {"audio": base64.b64encode(wav).decode(), "mimeType": "audio/wav"}
+        r = self.http.post(self.base + "/api/transcribe", json=body, timeout=60)
+        r.raise_for_status()
+        return str(r.json().get("text") or "").strip()
+
+    def nudge(self) -> Optional[str]:
+        if not self.cfg["user"]:
+            return None
+        r = self.http.get(f"{self.base}/api/proactive/nudges/{self.cfg['user']}",
+                          params={"tz": self._tz()}, timeout=20)
+        r.raise_for_status()
+        nudge = r.json().get("nudge")
+        if isinstance(nudge, dict):
+            return str(nudge.get("text") or "").strip() or None
+        return str(nudge).strip() if nudge else None
+
+    def pending(self) -> dict:
+        r = self.http.get(self.base + "/api/approvals", timeout=10)
+        r.raise_for_status()
+        return r.json()
+
+    def decide(self, approval_id: str, decision: str) -> tuple[bool, str]:
+        r = self.http.post(f"{self.base}/api/approvals/{approval_id}/decide",
+                           json={"decision": decision}, timeout=60)
+        if r.ok:
+            return True, ""
+        try:
+            return False, str(r.json().get("error") or r.text)
+        except ValueError:
+            return False, r.text
+
+    def answer(self, approval_id: str, choice: str) -> tuple[bool, str]:
+        r = self.http.post(f"{self.base}/api/approvals/{approval_id}/answer",
+                           json={"choice": choice}, timeout=30)
+        return r.ok, "" if r.ok else r.text
+
+
+def parse_sse(lines) -> "iter":
+    """Yield (event, data_dict) from an iterable of decoded SSE lines."""
+    event, data = "message", []
+    for line in lines:
+        if line == "":
+            if data:
+                try:
+                    yield event, json.loads("\n".join(data))
+                except ValueError:
+                    pass
+            event, data = "message", []
+        elif line.startswith(":"):
+            continue
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].lstrip())
+
+
+class ApprovalStream(threading.Thread):
+    """Follows /api/approvals/stream and reconnects when it drops."""
+
+    def __init__(self, base_url: str, on_event: Callable[[str, dict], None]) -> None:
+        super().__init__(daemon=True)
+        self.url = base_url + "/api/approvals/stream"
+        self.on_event = on_event
+        self._halt = threading.Event()
+
+    def stop(self) -> None:
+        self._halt.set()
+
+    def run(self) -> None:
+        backoff = 1.0
+        while not self._halt.is_set():
+            try:
+                with requests.get(self.url, stream=True, timeout=(5, 90)) as r:
+                    if r.status_code == 404:        # nus-server has no approvals
+                        return
+                    r.raise_for_status()
+                    backoff = 1.0
+                    for event, data in parse_sse(r.iter_lines(decode_unicode=True)):
+                        if self._halt.is_set():
+                            return
+                        self.on_event(event, data)
+            except requests.RequestException:
+                pass
+            self._halt.wait(backoff)
+            backoff = min(backoff * 2, 20)
+
