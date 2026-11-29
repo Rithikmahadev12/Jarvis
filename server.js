@@ -2034,7 +2034,8 @@ app.post("/api/outreach/run-queue", async (req, res) => {
   if (!requireOwnerPasscode(req, res)) return;
   const Outreach = require("./outreach-agent");
   try { res.json(await Outreach.runQueuedOutreach()); }
-  catch (e) { res.status(500).json({ error: e.message });
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // Finds businesses with no website on its own (see lead-finder.js) and queues them.
 // body: { area?, limit?, userName?, price? }  — area omitted = next one in OUTREACH_AREAS.
@@ -2074,7 +2075,6 @@ app.post("/api/outreach/settings", (req, res) => {
 app.post("/api/outreach/opt-out", (req, res) => {
   if (!requireOwnerPasscode(req, res)) return;
   res.json(require("./outreach-agent").addOptOut(req.body || {}));
-}); }
 });
 
 // ═══════════════════════════════════════════════════════════════
@@ -5375,6 +5375,9 @@ app.post("/api/cat/screen", async (req, res) => {
     return res.status(500).json({ error: e.message });
   }
 });
+
+// Cat build hand-off: runs an approved idea in the background so the cat can be closed (see cat-jobs.js).
+try { require("./cat-jobs").mount(app); } catch (e) { console.error("[CAT-JOBS] not mounted:", e.message); }
 
 app.post("/api/chat", async (req, res) => {
   let { message, sessionId, userName, userTitle, memories, moodContext, cameraActive, cameraViewOpen, screenActive, userTimezone, attachments, source } = req.body;
