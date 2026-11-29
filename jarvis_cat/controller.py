@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import random
+import re
 import threading
 import time
 from typing import Optional
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
 from . import __version__, sysinfo
@@ -229,6 +232,7 @@ class Controller(QObject):
         self.bar.activate()
 
     def submit(self, text: str) -> None:
+        wants_screen = text in CHIP_PROMPTS or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
         text = CHIP_PROMPTS.get(text, text).strip()
         if not text:
             return
@@ -241,11 +245,39 @@ class Controller(QObject):
         self.bar.hide()
         self.pet.set_working(True)
         self.say(f"On it, {self.title}.", 2200)
-        threading.Thread(target=self._chat_worker, args=(msg,), daemon=True).start()
+        if wants_screen:
+            self.pet.hide()          # keep the cat out of its own screenshot
+            QTimer.singleShot(250, lambda: self._grab_and_send(msg))
+        else:
+            threading.Thread(target=self._chat_worker, args=(msg, ""), daemon=True).start()
 
-    def _chat_worker(self, msg: str) -> None:
+    def _grab_and_send(self, msg: str) -> None:
+        png_b64 = ""
         try:
-            self.bridge.reply.emit("reply", self.client.chat(msg))
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            shot = screen.grabWindow(0)
+            if shot.width() > 1920:
+                shot = shot.scaledToWidth(1920, Qt.SmoothTransformation)
+            raw = QByteArray()
+            buf = QBuffer(raw)
+            buf.open(QIODevice.WriteOnly)
+            shot.save(buf, "PNG")
+            png_b64 = base64.b64encode(bytes(raw)).decode()
+        except Exception:
+            png_b64 = ""
+        self.pet.show()
+        self.pet.set_working(True)
+        threading.Thread(target=self._chat_worker, args=(msg, png_b64), daemon=True).start()
+
+    def _chat_worker(self, msg: str, png_b64: str = "") -> None:
+        try:
+            screen_text = ""
+            if png_b64:
+                try:
+                    screen_text = self.client.screen_text(png_b64)
+                except Exception as exc:
+                    msg += f"\n[Screen capture failed: {type(exc).__name__}]"
+            self.bridge.reply.emit("reply", self.client.chat(msg, screen_text))
         except Exception as exc:
             self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
 
@@ -423,4 +455,3 @@ class Controller(QObject):
     def _finish(self) -> None:
         self.server.shutdown()
         self.app.quit()
-
