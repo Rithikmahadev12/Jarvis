@@ -89,3 +89,13 @@ def test_attach_to_running_server_never_kills_it():
 def test_config_defaults_read_owner():
     cfg = config.load()
     assert cfg["user"] == "rithik" and cfg["server_url"].endswith(":3000")
+
+
+def test_remote_url_never_spawns_and_local_is_not_remote():
+    c = config.load()
+    c["server_url"] = "https://jarvis-6tig.onrender.com"
+    assert ServerManager(c).remote
+    c["server_url"] = "http://localhost:3000"
+    assert not ServerManager(c).remote
+    c["server_url"] = "http://127.0.0.1:3000"
+    assert not ServerManager(c).remote

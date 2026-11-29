@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Callable, Optional
+from urllib.parse import urlparse
 
 import requests
 
@@ -27,16 +28,29 @@ class ServerManager:
         self.proc: Optional[subprocess.Popen] = None
         self.spawned = False
 
+    @property
+    def remote(self) -> bool:
+        host = (urlparse(self.cfg["server_url"]).hostname or "").lower()
+        return host not in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
     def is_up(self) -> bool:
         for path in ("/health", "/api/status"):
             try:
-                requests.get(self.cfg["server_url"] + path, timeout=1.5)
+                requests.get(self.cfg["server_url"] + path, timeout=12 if self.remote else 1.5)
                 return True            # any HTTP answer means something is listening
             except requests.RequestException:
                 continue
         return False
 
     def ensure_running(self, wait_s: int = 45) -> tuple[bool, str]:
+        if self.remote:
+            # Hosted server (Render). Never start a local one; a sleeping host just needs time.
+            deadline = time.time() + 180
+            while time.time() < deadline:
+                if self.is_up():
+                    return True, "connected to your hosted Jarvis"
+                time.sleep(3)
+            return False, "hosted Jarvis didn't wake up (Render free tier can take a minute, try again)"
         if self.is_up():
             return True, "attached to the running Jarvis server"
         if not self.cfg.get("spawn_server", True):
