@@ -150,6 +150,22 @@ class JarvisClient:
                            f"reply={'empty' if not text else str(len(text)) + ' chars'}")
         return text or "Done."
 
+    def start_build(self, message: str, title: str) -> str:
+        """Hand an approved idea to the server. It runs in the background there; returns the job id at once."""
+        r = self.http.post(self.base + "/api/cat/build", json={
+            "prompt": message, "title": title, "sessionId": self.cfg["session_id"],
+            "userName": self.cfg["user"] or "user", "userTitle": self.cfg["title"]}, timeout=30)
+        r.raise_for_status()
+        job_id = str(r.json().get("jobId") or "")
+        if not job_id:
+            raise RuntimeError("server did not return a job id")
+        return job_id
+
+    def jobs(self) -> list:
+        r = self.http.get(self.base + "/api/cat/jobs", timeout=20)
+        r.raise_for_status()
+        return list(r.json().get("jobs") or [])
+
     def transcribe(self, wav: bytes) -> str:
         body = {"audio": base64.b64encode(wav).decode(), "mimeType": "audio/wav"}
         r = self.http.post(self.base + "/api/transcribe", json=body, timeout=60)

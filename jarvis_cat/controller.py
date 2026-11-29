@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, guard, hands, ideas, sysinfo, voice
+from . import __version__, actions, guard, hands, ideas, jobs, sysinfo, voice
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
 from .pet import PetWindow
@@ -81,6 +81,7 @@ class Controller(QObject):
         self.pending_idea = ""            # the pitch waiting for yes / another / no
         self.pending_at = 0.0
         self.passed_ideas: list[str] = []
+        self.finished_jobs: list = []
         v = self.vcfg = {**voice.DEFAULTS, **(cfg.get("voice") or {})}
         self.speaker = voice.Speaker(
             fetch=voice.server_voice(cfg) if v["engine"] == "jarvis" else None)
@@ -173,6 +174,7 @@ class Controller(QObject):
         if ok:
             self.stream = ApprovalStream(self.cfg["server_url"], lambda e, d: self.bridge.approval_event.emit(e, d))
             self.stream.start()
+            threading.Thread(target=self._report_worker, daemon=True).start()
         elif self.pet.isVisible():
             self.say(f"Jarvis server is offline. {msg}", 6000)
 
@@ -194,6 +196,8 @@ class Controller(QObject):
                  else f"Online, but the Jarvis server is offline. {self.brain_msg}", 4200)
         self.schedule_quip()
         threading.Thread(target=self._load_pending, daemon=True).start()
+        if self.brain_ok:
+            threading.Thread(target=self._report_worker, daemon=True).start()
         QTimer.singleShot(900, self.open_bar)
         if self.vcfg["auto_listen_on_summon"] and self.listener:
             QTimer.singleShot(1000, self.start_conversation)
@@ -400,6 +404,32 @@ class Controller(QObject):
         self.pet.set_working(False)
         if not self.pet.isVisible():
             return
+        if kind == "handoff":
+            self.pet.talk(2.5)
+            self.present({
+                "title": "Handed to Jarvis",
+                "body": f"Jarvis is building \"{text}\" on the server now. It keeps going if you close me. Code changes "
+                        "still wait for your Allow tap, and I'll tell you what happened next time I'm open.",
+                "buttons": [("Close", self.close_card, "primary")],
+            })
+            self.speak(f"It's with Jarvis now, {self.title}. You can close me.")
+            return
+        if kind == "handoff_busy":
+            self.present({
+                "title": "Jarvis is still busy",
+                "body": "Jarvis is still working on an earlier idea. Ask again when it's done.",
+                "buttons": [("Close", self.close_card, "primary")],
+            })
+            self.speak(f"Jarvis is still on the last one, {self.title}.")
+            return
+        if kind == "jobs":
+            body, _, spoken = text.rpartition("\n\n")
+            self.pet.talk(2.5)
+            self.present({"title": "While I was closed", "body": body,
+                          "buttons": [("Close", self.close_card, "primary")]})
+            jobs.save_seen(jobs.load_seen() | {str(j.get("id")) for j in getattr(self, "finished_jobs", [])})
+            self.speak(spoken)
+            return
         if kind in ("pitch", "pitch_retry"):
             if ideas.looks_like_pitch(text):
                 self.show_pitch(text)
@@ -449,6 +479,29 @@ class Controller(QObject):
         })
         self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) + " Want me to build it, try another, or drop it?")
 
+    def _build_worker(self, msg: str, title: str) -> None:
+        """Hand the build to the server so it keeps going if the cat is closed. Old servers get the foreground path."""
+        try:
+            self.client.start_build(msg, title)
+            self.bridge.reply.emit("handoff", title)
+            return
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) == 409:
+                self.bridge.reply.emit("handoff_busy", title)
+                return
+        self._chat_worker(msg, "", "reply")           # no hand-off route on this server, or it was unreachable
+
+    def _report_worker(self) -> None:
+        """Tell the user about builds that finished while the cat was closed."""
+        try:
+            finished = jobs.unseen_finished(self.client.jobs(), jobs.load_seen())
+        except Exception:
+            return
+        if finished:
+            self.finished_jobs = finished
+            body, spoken = jobs.report(finished, self.title)
+            self.bridge.reply.emit("jobs", body + "\n\n" + spoken)
+
     def show_no_idea(self, text: str) -> None:
         """Jarvis answered twice without a real pitch: show what it said, offer no Build it button."""
         self.pending_idea = ""
@@ -479,7 +532,7 @@ class Controller(QObject):
             self.say(f"On it. You'll get an Allow card before any code changes, {self.title}.", 4000)
             self.speak(f"Starting. You'll get an Allow card before any code changes, {self.title}.")
             msg = ideas.build_prompt(idea) + "\n" + guard.NO_INVENTED_LINKS
-            threading.Thread(target=self._chat_worker, args=(msg, "", "reply"), daemon=True).start()
+            threading.Thread(target=self._build_worker, args=(msg, ideas.idea_title(idea)), daemon=True).start()
         elif verdict == "another":
             self.passed_ideas.append(ideas.idea_title(idea))
             self.pitch_idea()
