@@ -9,7 +9,7 @@ class FakeClient:
     def __init__(self):
         self.sent, self.decisions, self.answers = [], [], []
 
-    def chat(self, msg):
+    def chat(self, msg, screen=""):
         self.sent.append(msg)
         return "Done, Sir."
 
@@ -47,7 +47,12 @@ def wait(cond, secs=2):
 
 def test_chip_and_text_submit_reach_jarvis_with_context():
     ctrl = make(); ctrl.ctx_window = "Inbox - Gmail"
-    ctrl.submit("@reply")
+    real_timer = C.QTimer
+    C.QTimer = type("T", (), {"singleShot": staticmethod(lambda ms, fn: fn())})
+    try:
+        ctrl.submit("@reply")
+    finally:
+        C.QTimer = real_timer
     assert wait(lambda: ctrl.client.sent)
     assert "draft a reply" in ctrl.client.sent[0] and 'Inbox - Gmail' in ctrl.client.sent[0]
     assert ctrl.card.isVisible() and ctrl.current["body"] == "Done, Sir."

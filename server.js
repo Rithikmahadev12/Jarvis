@@ -5359,6 +5359,23 @@ Daily cycle is ${(typeof args.daily === "boolean" ? args.daily : st.enabled) ? "
   }
 }
 
+// Jarvis Cat screen read: the desktop cat uploads a screenshot taken on the
+// user's own PC (works even when the brain runs on Render). Returns the text on
+// screen via OCR, or a vision-model description when OCR finds nothing.
+app.post("/api/cat/screen", async (req, res) => {
+  try {
+    const image = String(req.body?.image || "").replace(/^data:image\/\w+;base64,/, "");
+    if (!image) return res.status(400).json({ error: "image required" });
+    const SV = require("./screen-vision");
+    const { text } = await SV.ocrImage(image);
+    if (text && text.length > 20) return res.json({ text: text.slice(0, 5500), source: "ocr" });
+    const desc = await SV.lookAtImage(image, "Describe everything visible on screen, including any message text, names and buttons.");
+    return res.json({ text: String(desc || "").slice(0, 5500), source: "vision" });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+});
+
 app.post("/api/chat", async (req, res) => {
   let { message, sessionId, userName, userTitle, memories, moodContext, cameraActive, cameraViewOpen, screenActive, userTimezone, attachments, source } = req.body;
   const fromPhone = source === "android";
