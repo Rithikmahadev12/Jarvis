@@ -8,7 +8,8 @@ import time
 
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF,
                             QTimer, QVariantAnimation, Qt, Signal)
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtGui import (QColor, QConicalGradient, QGuiApplication, QPainter, QPainterPath,
+                           QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
 from .sprite import draw_cat
@@ -17,6 +18,10 @@ W, H = 200, 210
 CAT_SIZE = 160
 CX, CY = 100, 108
 HIT_RX, HIT_RY = 58, 64
+PORTAL_Y = CY + 66           # centre line of the portal, window coords
+PORTAL_RX, PORTAL_RY = 74, 19
+SINK_MAX = 150.0             # pixels the cat drops to be fully inside the portal
+PEEK = 0.52                  # sink amount where head and shades poke out
 
 
 class PetWindow(QWidget):
@@ -48,6 +53,8 @@ class PetWindow(QWidget):
         self._work_until = 0.0
         self._sleeping = False
         self._busy = False
+        self._portal = 0.0         # 0 closed .. 1 fully open
+        self._sink = 0.0           # 0 standing .. 1 hidden inside the portal
         self._particles: list[list[float]] = []   # x, y, vx, vy, life
         self._anims: list[QVariantAnimation] = []
 
@@ -115,6 +122,12 @@ class PetWindow(QWidget):
         self._scale = v
         self.update()
 
+    def _set_portal(self, v: float) -> None:
+        self._portal = v
+
+    def _set_sink(self, v: float) -> None:
+        self._sink = v
+
     def _set_rot(self, v: float) -> None:
         self._rot = v
 
@@ -172,50 +185,144 @@ class PetWindow(QWidget):
         self._anim(self._scale, 0, 260, self._set_scale, QEasingCurve(QEasingCurve.Type.InBack), done=finish)
 
     def teleport(self) -> None:
+        """Portal opens under the cat, it sinks in, reappears at a new spot and peeks out."""
         if self._busy:
             return
         self._busy = True
-        self._burst(20)
+        out_cubic = QEasingCurve(QEasingCurve.Type.OutCubic)
+        in_quad = QEasingCurve(QEasingCurve.Type.InQuad)
+
+        def peek_hold() -> None:
+            QTimer.singleShot(260, rise)
+
+        def rise() -> None:
+            self._anim(PEEK, 0.0, 320, self._set_sink, QEasingCurve(QEasingCurve.Type.OutBack),
+                       done=close_second)
+
+        def close_second() -> None:
+            self._anim(1.0, 0.0, 240, self._set_portal, in_quad, done=self._unbusy)
+
+        def open_second() -> None:
+            self._anim(0.0, 1.0, 220, self._set_portal, out_cubic, done=peek_up)
+
+        def peek_up() -> None:
+            self._anim(1.0, PEEK, 300, self._set_sink, out_cubic, done=peek_hold)
 
         def land() -> None:
             self.move(self._random_spot())
-            self._burst(26)
-            self._rot = 0.0
+            self._sink = 1.0
             self.moved_to.emit()
-            self._anim(0, 1, 320, self._set_scale, QEasingCurve(QEasingCurve.Type.OutBack),
-                       done=self._unbusy)
+            open_second()
 
-        self._anim(self._scale, 0, 190, self._set_scale, QEasingCurve(QEasingCurve.Type.InBack), done=land)
-        self._anim(0, 200, 190, self._set_rot, QEasingCurve(QEasingCurve.Type.InQuad))
+        def close_first() -> None:
+            self._anim(1.0, 0.0, 200, self._set_portal, in_quad, done=land)
+
+        def sink_down() -> None:
+            self._anim(0.0, 1.0, 380, self._set_sink, QEasingCurve(QEasingCurve.Type.InQuad),
+                       done=close_first)
+
+        self._anim(0.0, 1.0, 220, self._set_portal, out_cubic, done=sink_down)
 
     def _unbusy(self) -> None:
         self._busy = False
         self.moved_to.emit()
 
     # ----- painting ---------------------------------------------------------
+    def _portal_path(self, scale: float) -> tuple[QPointF, float, float]:
+        return QPointF(CX, PORTAL_Y), PORTAL_RX * scale, PORTAL_RY * scale
+
+    def _draw_portal_back(self, p: QPainter, now: float) -> None:
+        c, rx, ry = self._portal_path(self._portal)
+        if rx < 1:
+            return
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        glow = QRadialGradient(c, rx * 1.25)
+        glow.setColorAt(0.0, QColor(150, 70, 255, 120))
+        glow.setColorAt(0.7, QColor(120, 40, 220, 60))
+        glow.setColorAt(1.0, QColor(120, 40, 220, 0))
+        p.setBrush(glow)
+        p.drawEllipse(c, rx * 1.25, ry * 1.5)
+        hole = QRadialGradient(c, rx)
+        hole.setColorAt(0.0, QColor(10, 2, 24))
+        hole.setColorAt(0.75, QColor(46, 12, 96))
+        hole.setColorAt(1.0, QColor(110, 40, 200))
+        p.setBrush(hole)
+        p.drawEllipse(c, rx, ry)
+        swirl = QConicalGradient(c, -(now * 140) % 360)
+        swirl.setColorAt(0.0, QColor(235, 200, 255))
+        swirl.setColorAt(0.25, QColor(160, 70, 255))
+        swirl.setColorAt(0.55, QColor(95, 30, 190))
+        swirl.setColorAt(0.8, QColor(200, 120, 255))
+        swirl.setColorAt(1.0, QColor(235, 200, 255))
+        p.setPen(QPen(swirl, 6.0 * max(self._portal, 0.2)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(c, rx, ry)
+        p.setPen(QPen(QColor(255, 255, 255, 90), 1.2))
+        p.drawEllipse(c, rx * 0.8, ry * 0.8)
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(14):                       # twinkling sparkles on the rim
+            ang = now * 1.3 + i * (math.tau / 14)
+            tw = 0.5 + 0.5 * math.sin(now * 7 + i * 1.9)
+            p.setBrush(QColor(255, 255, 255, int(70 + 185 * tw)))
+            r = 1.0 + 1.6 * tw
+            p.drawEllipse(QPointF(c.x() + math.cos(ang) * rx, c.y() + math.sin(ang) * ry), r, r)
+        p.restore()
+
+    def _draw_portal_front(self, p: QPainter, now: float) -> None:
+        c, rx, ry = self._portal_path(self._portal)
+        if rx < 1:
+            return
+        p.save()
+        rim = QPainterPath()
+        rim.arcMoveTo(QRectF(c.x() - rx, c.y() - ry, rx * 2, ry * 2), 180)
+        rim.arcTo(QRectF(c.x() - rx, c.y() - ry, rx * 2, ry * 2), 180, 180)
+        swirl = QConicalGradient(c, -(now * 140) % 360)
+        swirl.setColorAt(0.0, QColor(235, 200, 255))
+        swirl.setColorAt(0.5, QColor(130, 50, 230))
+        swirl.setColorAt(1.0, QColor(235, 200, 255))
+        p.setPen(QPen(swirl, 6.0 * max(self._portal, 0.2), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(rim)
+        p.restore()
+
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        now = time.monotonic()
+        in_portal = self._portal > 0.001 or self._sink > 0.001
 
         for x, y, _vx, _vy, life in self._particles:
-            c = QColor(0, 229, 255, int(230 * max(life, 0)))
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(c)
-            p.drawEllipse(QPointF(x, y), 2 + 4 * life, 2 + 4 * life)
+            p.setBrush(QColor(215, 170, 255, int(220 * max(life, 0))))
+            p.drawEllipse(QPointF(x, y), 1.5 + 3 * life, 1.5 + 3 * life)
+
+        if in_portal:
+            self._draw_portal_back(p, now)
 
         p.save()
-        p.translate(CX + self._shake, CY)
+        if in_portal:
+            p.setClipRect(QRectF(0, 0, W, PORTAL_Y))      # nothing draws below the portal's centre line
+        p.translate(CX + self._shake, CY + self._sink * SINK_MAX)
         p.rotate(self._rot)
         p.scale(max(self._scale, 0.001), max(self._scale, 0.001))
-        draw_cat(p, CAT_SIZE, time.monotonic() - self._t0, self.current_state(),
-                 blink=self._blink, talk=0.5 + 0.5 * math.sin(time.monotonic() * 14)
+        draw_cat(p, CAT_SIZE, now - self._t0, self.current_state(),
+                 blink=self._blink, talk=0.5 + 0.5 * math.sin(now * 14)
                  if self.current_state() == "talk" else 0.0, twitch=self._twitch)
         p.restore()
 
+        if in_portal:
+            self._draw_portal_front(p, now)
+            if 0.2 < self._sink < 0.95:               # paws gripping the rim while peeking
+                p.setPen(QPen(QColor(34, 36, 48), 1.4))
+                p.setBrush(QColor(250, 250, 252))
+                for dx in (-26, 26):
+                    p.drawEllipse(QPointF(CX + dx, PORTAL_Y + 3), 9, 5.5)
+
         if self._hold_p > 0:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            pen = QPen(QColor(255, 90, 110) if self._hold_p > 0.85 else QColor(0, 229, 255), 5,
+            pen = QPen(QColor(255, 90, 110) if self._hold_p > 0.85 else QColor(255, 255, 255, 220), 5,
                        Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             p.setPen(pen)
             ring = QRectF(CX - 84, CY - 88, 168, 176)

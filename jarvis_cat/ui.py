@@ -13,18 +13,18 @@ TAIL = 11
 BASE = 14
 
 QSS = """
-QLabel#title { color: #00e5ff; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+QLabel#title { color: #9aa0ae; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
 QLabel#bubble { color: #e8f6ff; font-size: 13px; }
 QTextBrowser { background: transparent; border: none; color: #e8f6ff; font-size: 13px; }
-QLineEdit { background: rgba(255,255,255,14); border: 1px solid rgba(0,229,255,70);
+QLineEdit { background: rgba(255,255,255,14); border: 1px solid rgba(255,255,255,26);
             border-radius: 10px; padding: 8px 12px; color: #f2fbff; font-size: 14px;
-            selection-background-color: #00bcd4; }
-QLineEdit:focus { border: 1px solid #00e5ff; }
+            selection-background-color: #4a5068; }
+QLineEdit:focus { border: 1px solid rgba(255,255,255,70); }
 QPushButton { background: rgba(255,255,255,16); color: #dff6ff; border: 1px solid rgba(255,255,255,30);
               border-radius: 9px; padding: 6px 12px; font-size: 12px; }
-QPushButton:hover { background: rgba(0,229,255,40); border-color: rgba(0,229,255,120); }
-QPushButton#primary { background: #00e5ff; color: #04222a; border: none; font-weight: 700; }
-QPushButton#primary:hover { background: #4df0ff; }
+QPushButton:hover { background: rgba(255,255,255,30); border-color: rgba(255,255,255,60); }
+QPushButton#primary { background: #ececf2; color: #14141a; border: none; font-weight: 700; }
+QPushButton#primary:hover { background: #ffffff; }
 QPushButton#danger { color: #ff9aa8; }
 QPushButton#danger:hover { background: rgba(255,90,110,45); border-color: rgba(255,90,110,140); }
 QPushButton#mic:pressed { background: #ff4d6a; color: white; }
@@ -74,8 +74,8 @@ class GlassPanel(QWidget):
             tail.lineTo(tx + 9, body.top())
         tail.closeSubpath()
         path = path.united(tail)
-        p.setPen(QPen(QColor(0, 229, 255, 110), 1.2))
-        p.setBrush(QColor(11, 15, 24, 238))
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1.0))
+        p.setBrush(QColor(22, 23, 30, 244))
         p.drawPath(path)
 
     def place_near(self, anchor: QRect, prefer: str = "above") -> str:
