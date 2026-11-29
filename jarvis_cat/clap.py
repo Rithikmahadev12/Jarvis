@@ -1,12 +1,18 @@
 """Double-clap detection.
 
-Only loudness is analysed. Audio is never stored or sent anywhere, except for
-the short clip you record on purpose with the mic button in the command bar.
+Audio is analysed in memory only and never stored or sent anywhere, except
+for the short clip you record on purpose with the mic button in the command bar.
 
-A clap is a short, sharp burst: it jumps well above the room's noise floor
-and dies away within roughly 80 ms. Speech and music stay loud for longer, so
-they fail the decay check. Two valid claps spaced min_gap..max_gap apart make
-a double clap.
+A clap has to pass five checks, in this order:
+  1. onset   : a sudden jump over the room, not a slow rise
+  2. quiet   : the 50 ms before it were quiet (speech never is)
+  3. shape   : broadband, mid-high pitched, not tonal (rejects voice, thumps, snaps)
+  4. decay   : silent again 70-100 ms later (rejects words, music)
+  5. pairing : two claps of similar loudness, min_gap..max_gap apart, with
+               nothing else loud in between
+
+Anything loud that fails a check cancels a pending first clap, so
+"clap, talk, clap" never fires.
 """
 
 from __future__ import annotations
@@ -23,24 +29,85 @@ import numpy as np
 SAMPLE_RATE = 16000
 BLOCK_MS = 10
 BLOCK = SAMPLE_RATE * BLOCK_MS // 1000          # 160 samples
-DECAY_CHECK_S = 0.08
 MAX_CAPTURE_S = 20
+EVAL_BLOCKS = 10                 # 100 ms window after the onset
+BODY_BLOCKS = 3                  # first 30 ms are the spectral sample
+PRE_BLOCKS = 5                   # 50 ms of quiet required before the onset
+FFT_SIZE = 512
+FREQS = np.fft.rfftfreq(FFT_SIZE, 1.0 / SAMPLE_RATE)
+HANN = np.hanning(BODY_BLOCKS * BLOCK)
+BAND_EDGES = np.arange(300, 7501, 250)   # 29 bands for the flatness measure
+
+# Clap shape limits. Tuned on synthetic audio, adjustable with --test-mic.
+MAX_LOW_FRAC = 0.30              # share of energy under 500 Hz (voice, knocks)
+MIN_CENTROID = 1300.0            # Hz, below this is a thump or a vowel
+MAX_CENTROID = 4500.0            # Hz, above this is a key click or tick
+MIN_FLATNESS = 0.12              # tonal sounds (voice, whistles, snaps) sit lower
+MAX_TAIL = 0.25                  # tail rms must fall under this share of the peak
+MAX_PRE = 0.20                   # pre-onset rms must stay under this share of the peak
+MIN_DECAY_MS = 6.0               # ms for the burst to fall 12 dB; snaps ring shorter than this
+MAX_LOUD_BLOCKS = 5              # blocks above 30% of peak, out of the first 10
+REJECT_HOLD_S = 0.35             # quiet needed after a rejected sound before a clap can start a pair
+PEAK_MATCH = 5.0                 # two claps may differ in loudness by at most this factor
+
+
+def decay_ms(window: np.ndarray) -> float:
+    """Milliseconds from the envelope peak until it drops under 25% of the peak."""
+    hop = SAMPLE_RATE // 1000
+    x = window[:int(0.06 * SAMPLE_RATE)]
+    env = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, len(x) - hop, hop)])
+    peak_i = int(np.argmax(env))
+    below = np.nonzero(env[peak_i + 1:] < 0.25 * env[peak_i])[0]
+    return float(below[0] + 1) if below.size else 60.0
+
+
+def analyze(body: np.ndarray) -> dict:
+    """Spectral shape of the first 30 ms of an onset."""
+    x = (body - float(np.mean(body))) * HANN
+    power = np.abs(np.fft.rfft(x, n=FFT_SIZE)) ** 2
+    voice = (FREQS >= 80) & (FREQS <= 8000)
+    total = float(np.sum(power[voice])) + 1e-18
+    low = float(np.sum(power[(FREQS >= 80) & (FREQS < 500)]))
+    centroid = float(np.sum(FREQS[voice] * power[voice]) / total)
+    bands = np.array([np.sum(power[(FREQS >= lo) & (FREQS < hi)])
+                      for lo, hi in zip(BAND_EDGES[:-1], BAND_EDGES[1:])]) + 1e-18
+    flatness = float(np.exp(np.mean(np.log(bands))) / np.mean(bands))
+    return {"low_frac": low / total, "centroid": centroid, "flatness": flatness}
 
 
 class ClapDetector:
     def __init__(self, sensitivity: float = 1.0, min_gap: float = 0.12,
-                 max_gap: float = 0.75, cooldown: float = 1.5) -> None:
+                 max_gap: float = 0.75, cooldown: float = 1.5,
+                 trace: Optional[Callable[[str], None]] = None,
+                 min_decay_ms: Optional[float] = None) -> None:
         sens = max(0.2, float(sensitivity))
+        if min_decay_ms is None:
+            try:
+                from . import config
+                min_decay_ms = float(config.load()["claps"].get("min_decay_ms", MIN_DECAY_MS))
+            except Exception:
+                min_decay_ms = MIN_DECAY_MS
+        self.min_decay_ms = min_decay_ms
         self.abs_peak = 0.05 / sens      # a clap must peak above this
         self.ratio = 5.0 / sens          # and exceed the noise floor by this factor
         self.min_gap, self.max_gap, self.cooldown = min_gap, max_gap, cooldown
+        self.trace = trace
         self.floor = 0.004
         self._calibrating = 30           # first 300 ms only measure the room
         self._state = "idle"
+        self._history: deque = deque(maxlen=PRE_BLOCKS)   # recent block rms values
+        self._window: list = []          # raw blocks since onset
+        self._pre_rms = 0.0
         self._onset_t = 0.0
-        self._max_rms = 0.0
+        self._settle_since = 0.0
         self._last_clap: Optional[float] = None
+        self._last_peak = 0.0
         self._deaf_until = 0.0
+        self._last_reject_t = -10.0
+
+    def _say(self, msg: str) -> None:
+        if self.trace:
+            self.trace(msg)
 
     def feed(self, block: np.ndarray, now: float) -> bool:
         """Feed one block of float samples in [-1, 1]. True on a double clap."""
@@ -50,44 +117,102 @@ class ClapDetector:
         if self._calibrating:
             self._calibrating -= 1
             self.floor = 0.9 * self.floor + 0.1 * max(rms, 0.001)
+            self._history.append(rms)
             return False
 
         if now < self._deaf_until:
+            self._history.append(rms)
             return False
 
         if self._state == "idle":
             if rms < self.floor * 2.5:
                 self.floor = 0.985 * self.floor + 0.015 * rms
-            loud = peak >= max(self.abs_peak, self.floor * self.ratio * 2.5) and rms >= self.abs_peak * 0.15
+            baseline = float(np.median(self._history)) if self._history else self.floor
+            strong = peak >= max(self.abs_peak, self.floor * self.ratio * 2.5)
+            loud = (strong and rms >= self.abs_peak * 0.15
+                    and rms >= 3.0 * max(baseline, self.floor))
+            self._history.append(rms)
             if loud:
-                self._state, self._onset_t, self._max_rms = "track", now, rms
+                self._state, self._onset_t, self._pre_rms = "track", now, baseline
+                self._window = [block.copy()]
+            elif strong and baseline > self.floor * 3.0:
+                self._reject(now, "slow rise on top of ongoing sound (speech or music)")
             return False
 
         if self._state == "track":
-            self._max_rms = max(self._max_rms, rms)
-            if now - self._onset_t < DECAY_CHECK_S:
+            self._window.append(block.copy())
+            self._history.append(rms)
+            if len(self._window) < EVAL_BLOCKS:
                 return False
-            if rms < max(self._max_rms * 0.3, self.floor * 2.0):
-                self._state = "settle"
-                return self._register(self._onset_t, now)
-            self._state = "settle"       # still loud after 80 ms: speech or music
-            return False
+            return self._judge(now)
 
-        if self._state == "settle" and rms < max(self.floor * 3.0, self.abs_peak * 0.2):
-            self._state = "idle"
+        self._history.append(rms)
+        if self._state == "settle":
+            quiet = rms < max(self.floor * 3.0, self.abs_peak * 0.2)
+            if not quiet:
+                self._last_reject_t = now        # still noisy: keep the hold running
+            if quiet or now - self._settle_since > 0.6:
+                self._state = "idle"
         return False
 
-    def _register(self, onset: float, now: float) -> bool:
+    def _reject(self, now: float, why: str) -> None:
+        self._say(f"reject  {why}")
+        self._last_clap = None           # anything loud and wrong cancels a pending clap
+        self._last_reject_t = now
+        self._state, self._settle_since = "settle", now
+
+    def _judge(self, now: float) -> bool:
+        blocks = self._window
+        self._window = []
+        rms = np.array([float(np.sqrt(np.mean(np.square(b)))) for b in blocks])
+        peak_rms = float(np.max(rms[:BODY_BLOCKS + 1])) + 1e-9
+        peak_amp = float(max(np.max(np.abs(b)) for b in blocks))
+        body = np.concatenate(blocks[:BODY_BLOCKS]).astype("float64")
+        f = analyze(body)
+        decay = decay_ms(np.concatenate(blocks[:6]).astype("float64"))
+        info = (f"peak {peak_amp:0.2f}  centroid {f['centroid']:0.0f} Hz  low {f['low_frac']:0.2f}  "
+                f"flat {f['flatness']:0.2f}  decay {decay:0.0f} ms")
+
+        if self._pre_rms > max(MAX_PRE * peak_rms, 2.5 * self.floor):
+            return self._fail(now, f"not quiet before ({info})")
+        if f["low_frac"] > MAX_LOW_FRAC or f["centroid"] < MIN_CENTROID:
+            return self._fail(now, f"too low, voice or thump ({info})")
+        if f["centroid"] > MAX_CENTROID and f["flatness"] < 0.30:
+            return self._fail(now, f"too sharp, snap or key click ({info})")
+        if f["flatness"] < MIN_FLATNESS:
+            return self._fail(now, f"too tonal, voice or snap ({info})")
+        if decay < self.min_decay_ms:
+            return self._fail(now, f"rings too briefly, snap or tick ({info})")
+        tail = float(np.max(rms[7:]))
+        if tail > MAX_TAIL * peak_rms:
+            return self._fail(now, f"did not die out, speech or music ({info})")
+        if int(np.sum(rms > 0.3 * peak_rms)) > MAX_LOUD_BLOCKS:
+            return self._fail(now, f"too long ({info})")
+
+        self._state, self._settle_since = "settle", now
+        self._say(f"CLAP    {info}")
+        return self._register(self._onset_t, now, peak_amp)
+
+    def _fail(self, now: float, why: str) -> bool:
+        self._reject(now, why)
+        return False
+
+    def _register(self, onset: float, now: float, peak_amp: float) -> bool:
         prev = self._last_clap
         if prev is not None:
             gap = onset - prev
-            if self.min_gap <= gap <= self.max_gap:
+            similar = 1.0 / PEAK_MATCH <= peak_amp / max(self._last_peak, 1e-9) <= PEAK_MATCH
+            if self.min_gap <= gap <= self.max_gap and similar:
                 self._last_clap = None
                 self._deaf_until = now + self.cooldown
+                self._say("DOUBLE  clap")
                 return True
             if gap < self.min_gap:
                 return False
-        self._last_clap = onset
+        if onset - self._last_reject_t < REJECT_HOLD_S:
+            self._say("ignored clap too soon after other noise")
+            return False
+        self._last_clap, self._last_peak = onset, peak_amp
         return False
 
 
@@ -170,11 +295,16 @@ class ClapListener:
 def run_mic_test(sensitivity: float, device=None) -> None:
     """Terminal meter for tuning. Needs no Qt."""
     hits = []
+
+    def show(msg: str) -> None:
+        print("\r" + " " * 70 + "\r  " + msg)
+
     listener = ClapListener(lambda: hits.append(time.monotonic()), lambda m: print("mic error:", m),
-                            device=device, sensitivity=sensitivity)
+                            device=device, sensitivity=sensitivity, trace=show)
     if not listener.start():
         return
-    print("Mic test. Clap twice. Ctrl+C to stop.\n")
+    print("Mic test. Clap twice, then try a snap and some talking. Each loud sound shows\n"
+          "why it was accepted or rejected. Ctrl+C to stop.\n")
     try:
         while True:
             bars = int(min(1.0, listener.level * 6) * 40)
