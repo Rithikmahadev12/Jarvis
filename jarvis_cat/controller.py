@@ -115,6 +115,20 @@ class Controller(QObject):
 
     def _boot_server(self) -> None:
         ok, msg = self.server.ensure_running()
+        if not ok and msg == "still starting" and self.server.alive():
+            print("  brain   : still starting, keep waiting (the server is big)...")
+            end = time.time() + 300
+            while time.time() < end and self.server.alive() and not self.shutting_down:
+                if self.server.is_up():
+                    ok, msg = True, "started the Jarvis server"
+                    break
+                time.sleep(2)
+            else:
+                msg = "gave up waiting" if self.server.alive() else "server crashed on startup"
+        if not ok:
+            tail = self.server.tail_log()
+            if tail:
+                print("\n  --- last lines of the server log ---\n" + tail + "\n  ------------------------------------")
         self.bridge.server_ready.emit(ok, msg)
 
     def on_server_ready(self, ok: bool, msg: str) -> None:

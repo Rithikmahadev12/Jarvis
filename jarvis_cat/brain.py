@@ -64,11 +64,21 @@ class ServerManager:
         deadline = time.time() + wait_s
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                return False, f"server exited with code {self.proc.returncode} (see {config.LOG_DIR / 'server.log'})"
+                return False, f"server crashed on startup (exit code {self.proc.returncode})"
             if self.is_up():
                 return True, "started the Jarvis server"
             time.sleep(0.5)
-        return False, "server took too long to start"
+        return False, "still starting"
+
+    def alive(self) -> bool:
+        return bool(self.proc and self.proc.poll() is None)
+
+    def tail_log(self, lines: int = 12) -> str:
+        try:
+            text = (config.LOG_DIR / "server.log").read_text(encoding="utf-8", errors="replace")
+            return "\n".join(text.strip().splitlines()[-lines:])
+        except OSError:
+            return ""
 
     def shutdown(self) -> None:
         if not (self.spawned and self.proc and self.proc.poll() is None):

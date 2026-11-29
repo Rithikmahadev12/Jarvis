@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QWidget
 from .sprite import draw_cat
 
 W, H = 200, 210
-CAT_SIZE = 150
+CAT_SIZE = 160
 CX, CY = 100, 108
 HIT_RX, HIT_RY = 58, 64
 
