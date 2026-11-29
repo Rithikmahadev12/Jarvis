@@ -5384,7 +5384,9 @@ app.post("/api/chat", async (req, res) => {
   // Fix likely speech-to-text mishearings (e.g. "tired" heard as "tarot")
   // before anything downstream tries to match on exact words.
   const heardMessage = message;
-  message = correctMishearings(message);
+  // [ROUTER-FIX] Mishearing repair is for spoken input only. Typed text, the cat and long prompts skip it.
+  const isTypedInput = source === "cat" || source === "cat-job" || heardMessage.length > 300;
+  if (!isTypedInput) message = correctMishearings(message);
   if (message !== heardMessage) console.log(`[VOICE-CORRECT] "${heardMessage}" -> "${message}"`);
 
   // Inject camera/screen context into the message if relevant so AI knows they're already active.

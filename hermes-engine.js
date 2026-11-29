@@ -486,6 +486,24 @@ function normalizeMessage(msg) {
   return msg;
 }
 
+// [ROUTER-FIX] Emergency helpers: dead-key cooldowns and a slim, tool-free message set.
+function tierCooldownFor(e) {
+  const msg = (e && e.message) || "";
+  // 401/402/403 and "no credits" will not heal in a minute. Skip the tier for 30 min.
+  if (/\b(401|402|403)\b|unauthenticated|invalid api key|api key not valid|usage credits/i.test(msg)) return 30 * 60_000;
+  return TIER_COOLDOWN_MS;
+}
+function slimMessagesForEmergency(messages, maxSystemChars = 6000, keepLast = 4) {
+  const list = Array.isArray(messages) ? messages : [];
+  const system = list.filter(m => m && m.role === "system");
+  const rest = list.filter(m => m && m.role !== "system" && m.role !== "tool" && !m.tool_calls);
+  const sys = system.map(m => String(m.content || "")).join("\n").slice(0, maxSystemChars);
+  const out = [];
+  if (sys) out.push({ role: "system", content: sys });
+  for (const m of rest.slice(-keepLast)) out.push({ role: m.role, content: String(m.content || "").slice(0, 4000) });
+  return out;
+}
+
 async function groqFetchRawWithFallback(messages, options = {}) {
   const now = Date.now();
 
@@ -512,7 +530,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
     ? {
         name: "Ollama Cloud",
         run: () => callOllamaCloud(messages, options),
-        onFail: () => { ollamaCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
+        onFail: (e) => { ollamaCooldownUntil = Date.now() + tierCooldownFor(e); },
         onOk: () => { ollamaCooldownUntil = 0; },
       } : null;
 
@@ -520,7 +538,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
     ? {
         name: "Gemini",
         run: () => geminiChatWithTools(messages, options),
-        onFail: () => { geminiCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
+        onFail: (e) => { geminiCooldownUntil = Date.now() + tierCooldownFor(e); },
         onOk: () => { geminiCooldownUntil = 0; },
       } : null;
 
@@ -535,7 +553,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
       return normalizeMessage(result);
     } catch (e) {
       lastErr = e;
-      tier.onFail();
+      tier.onFail(e);
       console.warn(`[HERMES] ${tier.name} failed (${e.message}) — trying next tier...`);
     }
   }
@@ -547,6 +565,29 @@ async function groqFetchRawWithFallback(messages, options = {}) {
     return normalizeMessage(result);
   } catch (groqErr) {
     console.error(`[HERMES] Groq (last resort) also failed: ${groqErr.message}`);
+    // [ROUTER-FIX] 1) 413 / TPM means the request is too fat, not that Groq is down.
+    //              Shrink it, drop the tools, retry Groq once.
+    const slim = slimMessagesForEmergency(messages);
+    const { tools: _t, tool_choice: _tc, ...plainOptions } = options || {};
+    if (/\b413\b|too large|tokens per minute/i.test(groqErr.message || "")) {
+      try {
+        const result = await groqFetchRaw(slim, plainOptions);
+        console.warn("[HERMES] Groq 413 recovered with a slim, tool-free request.");
+        return normalizeMessage(result);
+      } catch (slimErr) {
+        console.error(`[HERMES] Groq slim retry failed: ${slimErr.message}`);
+      }
+    }
+    // 2) Self-hosted text model on the sandbox. Text only, no tools, short prompt.
+    if (Computer.isDesktopConfigured() && !Computer.isSandboxBooting()) {
+      try {
+        const result = await callSandboxOllama(slim, plainOptions);
+        console.warn("[HERMES] Answered by the self-hosted sandbox text model (emergency tier).");
+        return normalizeMessage(result);
+      } catch (sandboxErr) {
+        console.error(`[HERMES] Sandbox emergency tier failed: ${sandboxErr.message}`);
+      }
+    }
     throw lastErr || groqErr;
   }
 }

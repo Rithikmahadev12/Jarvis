@@ -904,7 +904,7 @@ async function ensureOllama(model = SANDBOX_OLLAMA_VISION_MODEL) {
 
   const pulled = await desktopRunCommand(`ollama list | grep -qi "${model}"`, { timeoutMs: 10000 });
   if (!pulled.ok) {
-    console.log(`[COMPUTER] Pulling self-hosted vision model "${model}" on the sandbox (first time only, can take a few minutes)...`);
+    console.log(`[COMPUTER] Pulling self-hosted model "${model}" on the sandbox (first time only, can take a few minutes)...`);
     const pull = await desktopRunCommand(`ollama pull ${model} 2>&1; echo PULL_EXIT:$?`, { timeoutMs: 10 * 60 * 1000 });
     const pullExitLine = (pull.stdout || "").split("\n").find(l => l.startsWith("PULL_EXIT:"));
     const pullOk = pullExitLine && pullExitLine.trim() === "PULL_EXIT:0";
@@ -1138,7 +1138,17 @@ async function prewarmSandbox() {
     // Step 2: install Ollama + pull model + warmup ping (all idempotent)
     await ensureOllama(SANDBOX_OLLAMA_TEXT_MODEL);
     sandboxPrewarmed = true;
+    sandboxBooting = false; // [ROUTER-FIX] text tier is usable now; the vision pull must not block it
     console.log("[COMPUTER] Sandbox pre-warm complete ✓ — tier-1 Ollama is hot and ready.");
+    // [ROUTER-FIX] Host the vision model alongside the text model. Failure here never touches text chat.
+    if (SANDBOX_OLLAMA_VISION_MODEL !== SANDBOX_OLLAMA_TEXT_MODEL) {
+      try {
+        await ensureOllama(SANDBOX_OLLAMA_VISION_MODEL);
+        console.log(`[COMPUTER] Sandbox hosts both: text "${SANDBOX_OLLAMA_TEXT_MODEL}" + vision "${SANDBOX_OLLAMA_VISION_MODEL}" ✓`);
+      } catch (ve) {
+        console.warn(`[COMPUTER] Vision model "${SANDBOX_OLLAMA_VISION_MODEL}" not hosted (text model still fine): ${ve.message}`);
+      }
+    }
   } catch (e) {
     console.warn("[COMPUTER] Sandbox pre-warm failed (will retry on first real request):", e.message);
     sandboxPrewarmed = false;
