@@ -208,3 +208,128 @@ def test_speaker_without_an_engine_still_finishes_the_turn(monkeypatch):
     done = []
     sp = voice.Speaker()
     assert sp.speak("hi", on_done=lambda: done.append(1)) is False and done == [1] and not sp.available
+
+
+# ------------------------------------------------- the Jarvis (Camb.ai) voice
+
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+def wait_for(cond, secs=5):
+    end = time.time() + secs
+    while time.time() < end and not cond():
+        time.sleep(0.01)
+    return cond()
+
+
+def test_server_voice_posts_text_and_user_and_returns_the_audio():
+    seen = {}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def do_POST(self):
+            import json
+            seen["path"] = self.path
+            seen["body"] = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200); self.send_header("Content-Type", "audio/flac")
+            self.send_header("Content-Length", "6"); self.end_headers(); self.wfile.write(b"fLaC12")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        fetch = voice.server_voice({"server_url": f"http://127.0.0.1:{srv.server_port}", "user": "rithik"})
+        assert fetch("Good evening, Sir.") == (b"fLaC12", "audio/flac")
+        assert seen["path"] == "/api/tts" and seen["body"] == {"text": "Good evening, Sir.", "user": "rithik"}
+    finally:
+        srv.shutdown()
+
+
+def test_server_voice_treats_json_errors_and_a_dead_server_as_no_audio_and_backs_off():
+    calls = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+
+        def do_POST(self):
+            calls.append(1)
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = b'{"error":"Voice model loading","fallback":true}'
+            self.send_response(503); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        fetch = voice.server_voice({"server_url": f"http://127.0.0.1:{srv.server_port}", "user": ""})
+        assert [fetch("hi there") for _ in range(3)] == [None, None, None] and len(calls) == 3
+        assert fetch("hi there") is None and len(calls) == 3       # paused after three failures, no more requests
+    finally:
+        srv.shutdown()
+
+
+def test_speaker_plays_the_server_audio_and_skips_the_system_voice():
+    played, done, os_ran = [], [], []
+    sp = voice.Speaker(command=[sys.executable, "-c", f"open(r'{__file__}.os','w').write('x')"],
+                       fetch=lambda t: (b"AUDIO:" + t.encode(), "audio/flac"),
+                       player=lambda raw, mime, stop: played.append((raw, mime)) or True)
+    assert sp.speak("Hello Sir", on_done=lambda: done.append(1))
+    assert wait_for(lambda: done) and played == [(b"AUDIO:Hello Sir", "audio/flac")]
+    import os
+    assert not os.path.exists(__file__ + ".os") and not sp.speaking
+
+
+def test_speaker_falls_back_to_the_system_voice_when_the_server_has_no_audio(tmp_path):
+    out = tmp_path / "os.txt"
+    code = f"import sys; open(r'{out}','w').write(sys.stdin.read())"
+    done = []
+    sp = voice.Speaker(command=[sys.executable, "-c", code], fetch=lambda t: None)
+    sp.speak("backup voice", on_done=lambda: done.append(1))
+    assert wait_for(lambda: done) and out.read_text() == "backup voice"
+
+
+def test_speaker_falls_back_when_playback_itself_fails(tmp_path):
+    out = tmp_path / "os.txt"
+    code = f"import sys; open(r'{out}','w').write(sys.stdin.read())"
+    done = []
+    sp = voice.Speaker(command=[sys.executable, "-c", code], fetch=lambda t: (b"x", "audio/flac"),
+                       player=lambda *a: False)
+    sp.speak("still talks", on_done=lambda: done.append(1))
+    assert wait_for(lambda: done) and out.read_text() == "still talks"
+
+
+def test_speaker_counts_as_speaking_while_the_audio_is_still_being_fetched():
+    gate = threading.Event()
+    sp = voice.Speaker(command=[], fetch=lambda t: (gate.wait(5), (b"a", "audio/flac"))[1],
+                       player=lambda *a: True)
+    sp.speak("slow network")
+    assert sp.speaking                                   # the mic stays deaf during the fetch too
+    gate.set()
+    assert wait_for(lambda: not sp.speaking)
+
+
+def test_stopping_cuts_the_playback_and_never_reports_done():
+    started, saw_stop, done = threading.Event(), [], []
+
+    def player(raw, mime, should_stop):
+        started.set()
+        end = time.time() + 5
+        while time.time() < end and not should_stop():
+            time.sleep(0.01)
+        saw_stop.append(should_stop())
+        return True
+
+    sp = voice.Speaker(command=[], fetch=lambda t: (b"a", "audio/flac"), player=player)
+    sp.speak("long speech", on_done=lambda: done.append(1))
+    assert started.wait(3)
+    sp.stop()
+    assert wait_for(lambda: saw_stop) and saw_stop == [True] and done == [] and not sp.speaking
+
+
+def test_a_new_utterance_replaces_the_old_one():
+    heard = []
+    sp = voice.Speaker(command=[], fetch=lambda t: (t.encode(), "audio/flac"),
+                       player=lambda raw, mime, stop: (time.sleep(0.2), heard.append(raw)) and True)
+    sp.speak("first"); sp.speak("second")
+    assert wait_for(lambda: not sp.speaking) and b"second" in heard

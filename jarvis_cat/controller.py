@@ -79,7 +79,8 @@ class Controller(QObject):
         self.shutting_down = False
         self.voice_turn = False
         v = self.vcfg = {**voice.DEFAULTS, **(cfg.get("voice") or {})}
-        self.speaker = voice.Speaker()
+        self.speaker = voice.Speaker(
+            fetch=voice.server_voice(cfg) if v["engine"] == "jarvis" else None)
         self.session = voice.VoiceSession(
             self.speaker, self._utterance, lambda why: self.bridge.voice_end.emit(why),
             silence_s=v["silence_ms"] / 1000, min_speech_s=v["min_speech_ms"] / 1000,
@@ -133,8 +134,13 @@ class Controller(QObject):
             self.nudge_timer.start(int(self.cfg["proactive"]["poll_seconds"]) * 1000)
         print(f"\n  jarvis-cat {__version__}")
         print(f"  mic     : {'listening for a double clap (sensitivity %.1f)' % self.cfg['claps']['sensitivity'] if self.listener else 'off'}")
-        print(f"  voice   : {'replies read aloud' if self.speaker.available else 'no speech engine found, replies stay on screen'}"
-              f"; say \"let's talk\" or use the menu for hands-free")
+        if self.speaker.fetch is not None and voice.audio_playback_ok():
+            engine = "Jarvis voice (Camb.ai from your server), system voice as backup"
+        elif self.speaker.fetch is not None:
+            engine = "system voice. For the Jarvis voice run: pip install soundfile"
+        else:
+            engine = "system voice" if self.speaker.available else "none found, replies stay on screen"
+        print(f"  voice   : {engine}; say \"let's talk\" or use the menu for hands-free")
         print("  gestures: tap the cat = teleport, hold it = shut down, right-click = menu")
         print("  stop    : hold the cat, or Ctrl+C here\n")
         if show_now or not self.listener:

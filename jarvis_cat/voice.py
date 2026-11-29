@@ -35,6 +35,7 @@ DEFAULTS: dict = {
     "idle_timeout_s": 30,          # nobody spoke for this long, so stop listening
     "busy_limit_s": 300,           # watchdog: a turn stuck this long is released
     "max_spoken_chars": 300,       # longer replies are trimmed for speech; the card keeps everything
+    "engine": "jarvis",            # "jarvis" = the Camb.ai voice from your Jarvis server; "system" = this computer's voice
 }
 
 MAX_UTTERANCE_S = 20.0
@@ -158,26 +159,98 @@ def tts_command() -> Optional[list]:
     return None
 
 
-class Speaker:
-    """One utterance at a time. stop() cuts it off mid-word."""
+def audio_playback_ok() -> bool:
+    """True if this machine can decode and play the server's audio (needs the soundfile package)."""
+    try:
+        import sounddevice  # noqa: F401
+        import soundfile  # noqa: F401
+        return True
+    except Exception:
+        return False
 
-    def __init__(self, command: Optional[list] = None) -> None:
+
+def play_audio_bytes(raw: bytes, mime: str, should_stop: Callable[[], bool]) -> bool:
+    """Decode FLAC/WAV/MP3 bytes and play them. Returns False if it could not, so the caller can fall back."""
+    try:
+        import sounddevice as sd
+        import soundfile as sf
+        data, rate = sf.read(io.BytesIO(raw), dtype="float32")
+    except Exception:
+        return False
+    try:
+        sd.play(data, rate)
+    except Exception:
+        return False
+    end = time.monotonic() + len(data) / float(rate) + 1.5
+    time.sleep(0.05)
+    while time.monotonic() < end:
+        if should_stop():
+            sd.stop()
+            return True
+        try:
+            if not sd.get_stream().active:
+                break
+        except Exception:
+            pass
+        time.sleep(0.03)
+    sd.stop()
+    return True
+
+
+def server_voice(cfg: dict, timeout: float = 30.0) -> Callable[[str], Optional[tuple]]:
+    """text -> (audio bytes, mime) from the Jarvis server's /api/tts (Camb.ai), or None.
+
+    The server picks the voice: the one saved for your user in AI Settings, else its default.
+    Three failures in a row (out of credits, server asleep) pauses it for two minutes so
+    every reply is not delayed by a dead service. The caller falls back to the system voice.
+    """
+    import requests
+    state = {"fails": 0, "until": 0.0}
+    url = cfg["server_url"] + "/api/tts"
+    user = cfg.get("user") or ""
+
+    def fetch(text: str) -> Optional[tuple]:
+        if time.monotonic() < state["until"]:
+            return None
+        try:
+            r = requests.post(url, json={"text": text, "user": user}, timeout=timeout)
+            kind = (r.headers.get("Content-Type") or "").lower()
+            if r.status_code == 200 and r.content and not kind.startswith(("application/json", "text/")):
+                state["fails"] = 0
+                return r.content, kind
+        except requests.RequestException:
+            pass
+        state["fails"] += 1
+        if state["fails"] >= 3:
+            state["fails"], state["until"] = 0, time.monotonic() + 120
+        return None
+    return fetch
+
+
+class Speaker:
+    """One utterance at a time. Plays the server's voice if given one, else the OS voice. stop() cuts it off."""
+
+    def __init__(self, command: Optional[list] = None, fetch: Optional[Callable] = None,
+                 player: Callable = play_audio_bytes) -> None:
         self.command = command if command is not None else tts_command()
+        self.fetch, self.player = fetch, player
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._generation = 0
+        self._busy = False
 
     @property
     def available(self) -> bool:
-        return bool(self.command)
+        return bool(self.command) or self.fetch is not None
 
     @property
     def speaking(self) -> bool:
+        """True from the moment speak() is called (even while the audio is still being fetched) until it ends."""
         with self._lock:
-            return bool(self._proc and self._proc.poll() is None)
+            return self._busy or bool(self._proc and self._proc.poll() is None)
 
     def speak(self, text: str, on_done: Optional[Callable[[], None]] = None) -> bool:
-        """Start talking in the background. on_done fires when it finishes or is stopped."""
+        """Start talking in the background. on_done fires when it finishes; not when it is stopped."""
         text = (text or "").strip()
         if not text or not self.available:
             if on_done:
@@ -187,10 +260,39 @@ class Speaker:
         with self._lock:
             self._generation += 1
             gen = self._generation
+            self._busy = True
         threading.Thread(target=self._run, args=(text, gen, on_done), daemon=True).start()
         return True
 
+    def _current(self, gen: int) -> bool:
+        with self._lock:
+            return gen == self._generation
+
     def _run(self, text: str, gen: int, on_done: Optional[Callable[[], None]]) -> None:
+        played = False
+        if self.fetch is not None:
+            try:
+                got = self.fetch(text)
+            except Exception:
+                got = None
+            if got and self._current(gen):
+                try:
+                    played = bool(self.player(got[0], got[1], lambda: not self._current(gen)))
+                except Exception:
+                    played = False
+        if not played and self.command and self._current(gen):
+            self._speak_with_os(text, gen)
+        with self._lock:
+            current = gen == self._generation
+            if current:
+                self._busy, self._proc = False, None
+        if current and on_done:
+            try:
+                on_done()
+            except Exception:
+                pass
+
+    def _speak_with_os(self, text: str, gen: int) -> None:
         kwargs: dict = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -198,33 +300,24 @@ class Speaker:
             proc = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, **kwargs)
         except OSError:
-            proc = None
-        if proc is not None:
-            with self._lock:
-                if gen != self._generation:           # stopped before it even started
-                    proc.kill()
-                    return
-                self._proc = proc
-            try:
-                proc.communicate(text.encode("utf-8"), timeout=90)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            except OSError:
-                pass
+            return
         with self._lock:
-            current = gen == self._generation
-            if current:
-                self._proc = None
-        if current and on_done:
-            try:
-                on_done()
-            except Exception:
-                pass
+            if gen != self._generation:               # stopped before it even started
+                proc.kill()
+                return
+            self._proc = proc
+        try:
+            proc.communicate(text.encode("utf-8"), timeout=90)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        except OSError:
+            pass
 
     def stop(self) -> None:
         with self._lock:
-            self._generation += 1
+            self._generation += 1                     # the audio loop and any fetch see this and give up
             proc, self._proc = self._proc, None
+            self._busy = False
         if proc and proc.poll() is None:
             try:
                 proc.kill()
