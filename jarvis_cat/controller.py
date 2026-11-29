@@ -14,9 +14,9 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, hands, sysinfo
+from . import __version__, actions, guard, hands, sysinfo, voice
 from .brain import ApprovalStream, JarvisClient, ServerManager
-from .clap import ClapListener
+from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
 from .pet import PetWindow
 from .ui import Bubble, Card, CommandBar
 
@@ -49,6 +49,9 @@ class Bridge(QObject):
     transcript = Signal(str)
     server_ready = Signal(bool, str)
     notice = Signal(str)
+    action_done = Signal(bool, str)
+    speech_done = Signal()
+    voice_end = Signal(str)
 
 
 class Controller(QObject):
@@ -74,6 +77,13 @@ class Controller(QObject):
         self.last_nudge = ""
         self.last_step = 0.0
         self.shutting_down = False
+        self.voice_turn = False
+        v = self.vcfg = {**voice.DEFAULTS, **(cfg.get("voice") or {})}
+        self.speaker = voice.Speaker()
+        self.session = voice.VoiceSession(
+            self.speaker, self._utterance, lambda why: self.bridge.voice_end.emit(why),
+            silence_s=v["silence_ms"] / 1000, min_speech_s=v["min_speech_ms"] / 1000,
+            idle_timeout_s=v["idle_timeout_s"], busy_limit_s=v["busy_limit_s"])
 
         b = self.bridge
         b.double_clap.connect(self.on_double_clap)
@@ -84,6 +94,9 @@ class Controller(QObject):
         b.transcript.connect(self.on_transcript)
         b.server_ready.connect(self.on_server_ready)
         b.notice.connect(lambda t: self.say(t, 3500))
+        b.action_done.connect(self.on_action_done)
+        b.speech_done.connect(self.on_speech_done)
+        b.voice_end.connect(self.on_voice_end)
 
         self.pet.tapped.connect(lambda: self.bubble.hide())
         self.pet.moved_to.connect(self.reposition)
@@ -100,22 +113,28 @@ class Controller(QObject):
         self.quip_timer.timeout.connect(self.quip)
         self.nudge_timer = QTimer(self)
         self.nudge_timer.timeout.connect(self.poll_nudge)
+        self.watch_timer = QTimer(self)
+        self.watch_timer.timeout.connect(self._watch)
 
     # ----- startup ------------------------------------------------------
     def start(self, show_now: bool, use_mic: bool) -> None:
         threading.Thread(target=self._boot_server, daemon=True).start()
         if use_mic:
-            self.listener = ClapListener(
+            self.listener = voice.MicListener(
                 lambda: self.bridge.double_clap.emit(),
                 lambda m: self.bridge.mic_error.emit(m),
                 device=self.cfg["mic_device"], **{k: self.cfg["claps"][k] for k in
                                              ("sensitivity", "min_gap", "max_gap", "cooldown")})
+            self.listener.tap = self.session.feed
             if not self.listener.start():
                 self.listener = None
+        self.watch_timer.start(2000)
         if self.cfg["proactive"]["enabled"]:
             self.nudge_timer.start(int(self.cfg["proactive"]["poll_seconds"]) * 1000)
         print(f"\n  jarvis-cat {__version__}")
         print(f"  mic     : {'listening for a double clap (sensitivity %.1f)' % self.cfg['claps']['sensitivity'] if self.listener else 'off'}")
+        print(f"  voice   : {'replies read aloud' if self.speaker.available else 'no speech engine found, replies stay on screen'}"
+              f"; say \"let's talk\" or use the menu for hands-free")
         print("  gestures: tap the cat = teleport, hold it = shut down, right-click = menu")
         print("  stop    : hold the cat, or Ctrl+C here\n")
         if show_now or not self.listener:
@@ -167,14 +186,21 @@ class Controller(QObject):
         self.schedule_quip()
         threading.Thread(target=self._load_pending, daemon=True).start()
         QTimer.singleShot(900, self.open_bar)
+        if self.vcfg["auto_listen_on_summon"] and self.listener:
+            QTimer.singleShot(1000, self.start_conversation)
 
     def hide_cat(self) -> None:
+        self.session.end("hidden")
         for w in (self.bar, self.card, self.bubble):
             w.hide()
         self.quip_timer.stop()
         self.pet.dismiss()
 
     def on_double_clap(self) -> None:
+        if self.speaker.speaking:                 # a clap shuts the cat up without leaving the conversation
+            self.speaker.stop()
+            self.session.resume()
+            return
         if not self.pet.isVisible():
             self.summon()
         elif self.bar.isVisible():
@@ -184,7 +210,11 @@ class Controller(QObject):
 
     def show_menu(self, pos) -> None:
         menu = QMenu()
-        menu.addAction("Talk to Jarvis", self.open_bar)
+        if self.session.active:
+            menu.addAction("Stop listening", lambda: self.session.end("stopped"))
+        else:
+            menu.addAction("Talk hands-free", self.start_conversation)
+        menu.addAction("Type to Jarvis", self.open_bar)
         menu.addAction("Teleport", self.pet.teleport)
         menu.addAction("Hide (clap twice to bring me back)", self.hide_cat)
         menu.addSeparator()
@@ -237,22 +267,40 @@ class Controller(QObject):
         self.reposition()
         self.bar.activate()
 
-    def submit(self, text: str) -> None:
-        wants_screen = text in CHIP_PROMPTS or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
+    def submit(self, text: str, spoken: bool = False) -> None:
+        if voice.is_start_phrase(text):
+            self.bar.hide()
+            self.start_conversation()
+            return
+        is_chip = text in CHIP_PROMPTS
+        wants_screen = is_chip or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
         sendable = hands.parse_send(text) if text not in CHIP_PROMPTS else None
         draft_request = text == "@reply"
         text = CHIP_PROMPTS.get(text, text).strip()
         if not text:
+            self.turn_over()
             return
         if sendable:
             self.bar.hide()
             self.propose_send(sendable[1])
+            self.turn_over()
+            return
+        act = None if is_chip else actions.parse_action(text)
+        self.voice_turn = spoken or self.session.active
+        if act:                                       # the cat does this itself, no server needed
+            self.bar.hide()
+            self.session.mark_busy()
+            self.pet.set_working(True, 6)
+            self.say(act.spoken + "…", 2200)
+            threading.Thread(target=self._action_worker, args=(act,), daemon=True).start()
             return
         self.draft_pending = draft_request
         if not self.brain_ok:
             self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
+            self.turn_over()
             return
-        msg = text
+        self.session.mark_busy()
+        msg = text + "\n" + guard.NO_INVENTED_LINKS
         if self.ctx_window:
             msg += f'\n[Context: the window I was in is "{self.ctx_window}"]'
         self.bar.hide()
@@ -320,7 +368,12 @@ class Controller(QObject):
                     screen_text = self.client.screen_text(png_b64)
                 except Exception as exc:
                     msg += f"\n[Screen capture failed: {type(exc).__name__}]"
-            self.bridge.reply.emit("reply", self.client.chat(msg, screen_text))
+            reply = self.client.chat(msg, screen_text)
+            try:
+                reply = guard.scrub(reply)[0]          # drop links that do not exist
+            except Exception:
+                pass
+            self.bridge.reply.emit("reply", reply)
         except Exception as exc:
             self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
 
@@ -339,6 +392,8 @@ class Controller(QObject):
             "body": text,
             "buttons": buttons,
         })
+        self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) if kind == "reply"
+                   else f"Something went wrong, {self.title}.")
 
     def voice_down(self) -> None:
         if self.listener:
@@ -363,10 +418,79 @@ class Controller(QObject):
             self.bridge.transcript.emit("")
 
     def on_transcript(self, text: str) -> None:
-        if text:
-            self.submit(text)
-        else:
+        if not text:
             self.say("didn't catch that", 2500)
+            self.turn_over()
+            return
+        if self.session.active:
+            kind = voice.stop_kind(text)
+            if kind == "end":
+                self.session.end("done")
+                self.speaker.speak(f"Okay {self.title}, I'll be here.")
+                return
+            if kind == "hush":
+                self.speaker.stop()
+                self.turn_over()
+                return
+        self.submit(text, spoken=True)
+
+    # ----- hands-free conversation --------------------------------------
+    def _utterance(self, wav: bytes) -> None:
+        """A full spoken sentence arrived from the mic thread. Transcribe it off that thread."""
+        threading.Thread(target=self._stt_worker, args=(wav,), daemon=True).start()
+
+    def start_conversation(self) -> None:
+        if self.session.active or not self.pet.isVisible():
+            return
+        if not self.listener:
+            self.say("I can't hear you, no mic access", 3500)
+            return
+        self.session.start()
+        self.say(f"I'm listening, {self.title}. Say \"that's all\" when you're done.", 3800)
+
+    def on_voice_end(self, reason: str) -> None:
+        if reason == "idle" and self.pet.isVisible():
+            self.say("Went quiet. Say \"let's talk\" or clap if you need me.", 4000)
+        elif reason == "done":
+            return
+        elif reason == "stopped" and self.pet.isVisible():
+            self.say("Not listening.", 1800)
+
+    def speak(self, text: str) -> None:
+        """Read text aloud if the turn was spoken (or voice is set to always). Always ends the turn."""
+        mode = self.vcfg["speak"]
+        wanted = mode is True or (mode == "auto" and (self.voice_turn or self.session.active))
+        if wanted and text and self.speaker.available and not self.shutting_down:
+            self.session.speaking_started()
+            if self.speaker.speak(text, lambda: self.bridge.speech_done.emit()):
+                return
+        self.turn_over()
+
+    def on_speech_done(self) -> None:
+        self.turn_over()
+
+    def turn_over(self) -> None:
+        """Back to listening, if a conversation is running."""
+        if self.session.active:
+            self.session.resume()
+
+    def _watch(self) -> None:
+        if self.session.watchdog():
+            self.say("That one got stuck. I'm listening again.", 3500)
+
+    def _action_worker(self, act) -> None:
+        try:
+            ok, msg = actions.run(act)
+        except Exception as exc:
+            ok, msg = False, f"{type(exc).__name__}: {exc}"
+        self.bridge.action_done.emit(ok, msg)
+
+    def on_action_done(self, ok: bool, msg: str) -> None:
+        self.pet.set_working(False)
+        if self.pet.isVisible():
+            self.pet.talk(2.0)
+            self.say(f"{msg}, {self.title}." if ok else f"Couldn't, {self.title}: {msg}.", 3500)
+        self.speak(msg)
 
     # ----- cards: replies, approvals, nudges ---------------------------
     def present(self, item: dict, urgent: bool = False) -> None:
@@ -481,6 +605,8 @@ class Controller(QObject):
             return
         self.shutting_down = True
         print("\n  powering down…")
+        self.session.end("shutdown")
+        self.watch_timer.stop()
         if self.listener:
             self.listener.stop()
         if self.stream:
