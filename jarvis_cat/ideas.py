@@ -53,7 +53,7 @@ def verdict(text: str) -> Optional[str]:
     return None
 
 
-def pitch_prompt(passed_on: list) -> str:
+def pitch_prompt(passed_on: list, strict: bool = False) -> str:
     skip = ("\nIdeas I already passed on, so do not repeat them or close variations:\n- " + "\n- ".join(passed_on[-6:])) if passed_on else ""
     return (
         "Find me a new way to earn money. Use what you know about me, my skills and time, and what your earning journal "
@@ -64,7 +64,39 @@ def pitch_prompt(passed_on: list) -> str:
         "Name:\nWhat it is:\nWho pays and why:\nStart-up cost:\nThe first 3 steps YOU will do yourself:\n"
         "Realistic first month, as a range, and what could go wrong:\n"
         "IMPORTANT: only pitch it. Do NOT start anything, do not change any code, and do not call find_ways_to_earn, "
-        "improve_earning or any other tool that does work. Answer in text. I will tell you if I like it." + skip)
+        "improve_earning or any other tool that does work. Answer in text. I will tell you if I like it." + skip
+        + (_STRICT if strict else ""))
+
+
+_STRICT = (
+    "\nYour last answer was not a pitch. Ignore the conversation so far, including any praise, small talk or status "
+    "update. Reply with ONLY the six labelled lines, starting with 'Name:' on the very first line, and nothing before "
+    "or after them. No greeting, no commentary.")
+
+# label -> pattern; a label counts when it starts a line (markdown bold, bullets and numbering allowed)
+_LABELS = {
+    "name": r"name",
+    "what": r"what it is",
+    "who": r"who pays(?: and why)?",
+    "cost": r"start-?\s?up cost",
+    "steps": r"(?:the )?first (?:3|three) steps(?: you will do yourself| i will do yourself)?",
+    "month": r"realistic first month",
+}
+
+
+def _has(text: str, label: str) -> bool:
+    return bool(re.search(r"^[\s>*#_\-\d.)]*" + _LABELS[label] + r"[^:\n]{0,60}:", text, re.I | re.M))
+
+
+def looks_like_pitch(text: str) -> bool:
+    """True only when the reply is an actual pitch: a Name line with content, plus at least 4 of the 5 other sections."""
+    t = (text or "").strip()
+    if len(t) < 120:
+        return False
+    m = re.search(r"^[\s>*#_\-\d.)]*name[^:\n]{0,20}:[ \t*_]*(\S.*)", t, re.I | re.M)
+    if not m or len(m.group(1).strip(" *_")) < 2:
+        return False
+    return sum(_has(t, k) for k in ("what", "who", "cost", "steps", "month")) >= 4
 
 
 def build_prompt(idea: str) -> str:

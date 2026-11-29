@@ -400,8 +400,14 @@ class Controller(QObject):
         self.pet.set_working(False)
         if not self.pet.isVisible():
             return
-        if kind == "pitch":
-            self.show_pitch(text)
+        if kind in ("pitch", "pitch_retry"):
+            if ideas.looks_like_pitch(text):
+                self.show_pitch(text)
+            elif kind == "pitch":
+                self.say(f"That wasn't an idea. Asking again, {self.title}.", 3000)
+                self.pitch_idea(retry=True)
+            else:
+                self.show_no_idea(text)
             return
         self.pet.talk(2.5)
         buttons = [("Copy", lambda t=text: self.app.clipboard().setText(t), "")]
@@ -418,7 +424,7 @@ class Controller(QObject):
                    else f"Something went wrong, {self.title}.")
 
     # ----- business ideas: pitch, verdict, build --------------------------
-    def pitch_idea(self) -> None:
+    def pitch_idea(self, retry: bool = False) -> None:
         if not self.brain_ok:
             self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
             self.turn_over()
@@ -427,8 +433,9 @@ class Controller(QObject):
         self.bar.hide()
         self.pet.set_working(True)
         self.say(f"Thinking of one worth your time, {self.title}.", 3000)
-        msg = ideas.pitch_prompt(self.passed_ideas) + "\n" + guard.NO_INVENTED_LINKS
-        threading.Thread(target=self._chat_worker, args=(msg, "", "pitch"), daemon=True).start()
+        msg = ideas.pitch_prompt(self.passed_ideas, strict=retry) + "\n" + guard.NO_INVENTED_LINKS
+        kind = "pitch_retry" if retry else "pitch"
+        threading.Thread(target=self._chat_worker, args=(msg, "", kind), daemon=True).start()
 
     def show_pitch(self, text: str) -> None:
         self.pending_idea, self.pending_at = text, time.time()
@@ -441,6 +448,19 @@ class Controller(QObject):
                         ("Build it", lambda: self.idea_verdict("yes"), "primary")],
         })
         self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) + " Want me to build it, try another, or drop it?")
+
+    def show_no_idea(self, text: str) -> None:
+        """Jarvis answered twice without a real pitch: show what it said, offer no Build it button."""
+        self.pending_idea = ""
+        self.pet.talk(2.5)
+        self.present({
+            "title": "No idea came back",
+            "body": "Jarvis didn't return an idea, so there's nothing to build. This is what it said instead:\n\n" + text,
+            "buttons": [("Copy", lambda t=text: self.app.clipboard().setText(t), ""),
+                        ("Try again", lambda: (self.close_card(), self.pitch_idea()), ""),
+                        ("Close", self.close_card, "primary")],
+        })
+        self.speak(f"Jarvis didn't come back with an idea, {self.title}. Ask me again and I'll retry.")
 
     def idea_verdict(self, verdict: str) -> None:
         idea, self.pending_idea = self.pending_idea, ""
