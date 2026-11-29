@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, guard, hands, sysinfo, voice
+from . import __version__, actions, guard, hands, ideas, sysinfo, voice
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
 from .pet import PetWindow
@@ -78,6 +78,9 @@ class Controller(QObject):
         self.last_step = 0.0
         self.shutting_down = False
         self.voice_turn = False
+        self.pending_idea = ""            # the pitch waiting for yes / another / no
+        self.pending_at = 0.0
+        self.passed_ideas: list[str] = []
         v = self.vcfg = {**voice.DEFAULTS, **(cfg.get("voice") or {})}
         self.speaker = voice.Speaker(
             fetch=voice.server_voice(cfg) if v["engine"] == "jarvis" else None)
@@ -278,6 +281,13 @@ class Controller(QObject):
             self.bar.hide()
             self.start_conversation()
             return
+        if self.pending_idea and time.time() - self.pending_at < 900 and not text.startswith("@"):
+            v = ideas.verdict(text)
+            if v:
+                self.voice_turn = spoken or self.session.active
+                self.bar.hide()
+                self.idea_verdict(v)
+                return
         is_chip = text in CHIP_PROMPTS
         wants_screen = is_chip or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
         sendable = hands.parse_send(text) if text not in CHIP_PROMPTS else None
@@ -293,6 +303,9 @@ class Controller(QObject):
             return
         act = None if is_chip else actions.parse_action(text)
         self.voice_turn = spoken or self.session.active
+        if not is_chip and ideas.is_business_request(text):
+            self.pitch_idea()
+            return
         if act:                                       # the cat does this itself, no server needed
             self.bar.hide()
             self.session.mark_busy()
@@ -366,7 +379,7 @@ class Controller(QObject):
         self.pet.set_working(True)
         threading.Thread(target=self._chat_worker, args=(msg, png_b64), daemon=True).start()
 
-    def _chat_worker(self, msg: str, png_b64: str = "") -> None:
+    def _chat_worker(self, msg: str, png_b64: str = "", kind: str = "reply") -> None:
         try:
             screen_text = ""
             if png_b64:
@@ -379,13 +392,16 @@ class Controller(QObject):
                 reply = guard.scrub(reply)[0]          # drop links that do not exist
             except Exception:
                 pass
-            self.bridge.reply.emit("reply", reply)
+            self.bridge.reply.emit(kind, reply)
         except Exception as exc:
             self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
 
     def on_reply(self, kind: str, text: str) -> None:
         self.pet.set_working(False)
         if not self.pet.isVisible():
+            return
+        if kind == "pitch":
+            self.show_pitch(text)
             return
         self.pet.talk(2.5)
         buttons = [("Copy", lambda t=text: self.app.clipboard().setText(t), "")]
@@ -400,6 +416,55 @@ class Controller(QObject):
         })
         self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) if kind == "reply"
                    else f"Something went wrong, {self.title}.")
+
+    # ----- business ideas: pitch, verdict, build --------------------------
+    def pitch_idea(self) -> None:
+        if not self.brain_ok:
+            self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
+            self.turn_over()
+            return
+        self.session.mark_busy()
+        self.bar.hide()
+        self.pet.set_working(True)
+        self.say(f"Thinking of one worth your time, {self.title}.", 3000)
+        msg = ideas.pitch_prompt(self.passed_ideas) + "\n" + guard.NO_INVENTED_LINKS
+        threading.Thread(target=self._chat_worker, args=(msg, "", "pitch"), daemon=True).start()
+
+    def show_pitch(self, text: str) -> None:
+        self.pending_idea, self.pending_at = text, time.time()
+        self.pet.talk(2.5)
+        self.present({
+            "title": "Business idea",
+            "body": text,
+            "buttons": [("No", lambda: self.idea_verdict("no"), ""),
+                        ("Another", lambda: self.idea_verdict("another"), ""),
+                        ("Build it", lambda: self.idea_verdict("yes"), "primary")],
+        })
+        self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) + " Want me to build it, try another, or drop it?")
+
+    def idea_verdict(self, verdict: str) -> None:
+        idea, self.pending_idea = self.pending_idea, ""
+        self.close_card()
+        if not idea:
+            return
+        if verdict == "yes":
+            if not self.brain_ok:
+                self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
+                self.turn_over()
+                return
+            self.session.mark_busy()
+            self.pet.set_working(True)
+            self.say(f"On it. You'll get an Allow card before any code changes, {self.title}.", 4000)
+            self.speak(f"Starting. You'll get an Allow card before any code changes, {self.title}.")
+            msg = ideas.build_prompt(idea) + "\n" + guard.NO_INVENTED_LINKS
+            threading.Thread(target=self._chat_worker, args=(msg, "", "reply"), daemon=True).start()
+        elif verdict == "another":
+            self.passed_ideas.append(ideas.idea_title(idea))
+            self.pitch_idea()
+        else:
+            self.passed_ideas.append(ideas.idea_title(idea))
+            self.say("Dropped. Ask me again anytime.", 2500)
+            self.speak(f"Dropped, {self.title}.")
 
     def voice_down(self) -> None:
         if self.listener:
