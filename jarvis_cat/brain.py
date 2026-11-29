@@ -126,7 +126,12 @@ class JarvisClient:
         except Exception:
             return "UTC"
 
-    def chat(self, message: str) -> str:
+    def screen_text(self, png_b64: str) -> str:
+        r = self.http.post(self.base + "/api/cat/screen", json={"image": png_b64}, timeout=120)
+        r.raise_for_status()
+        return str(r.json().get("text") or "").strip()
+
+    def chat(self, message: str, screen: str = "") -> str:
         body = {
             "message": message,
             "sessionId": self.cfg["session_id"],
@@ -135,6 +140,8 @@ class JarvisClient:
             "userTimezone": self._tz(),
             "source": "cat",
         }
+        if screen:
+            body["attachments"] = [{"name": "my-screen.txt", "textContent": screen}]
         r = self.http.post(self.base + "/api/chat", json=body, timeout=240)
         r.raise_for_status()
         data = r.json()
@@ -226,4 +233,3 @@ class ApprovalStream(threading.Thread):
                 pass
             self._halt.wait(backoff)
             backoff = min(backoff * 2, 20)
-
