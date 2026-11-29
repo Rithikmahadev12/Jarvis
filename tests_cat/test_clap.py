@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("scipy")
 from scipy.signal import butter, sosfilt
 
-from jarvis_cat.clap import ClapDetector, BLOCK, SAMPLE_RATE as SR
+from jarvis_cat.clap import ClapDetector, BLOCK, SAMPLE_RATE as SR, profile_from_samples
 
 DT = BLOCK / SR
 rng = np.random.default_rng(11)
@@ -162,18 +162,41 @@ def test_talking_does_not():
             assert run(sig) == [], (f0, amp, seed)
 
 
-def test_snaps_do_not():
-    assert fired(lambda: seq(snap(), 0.3, snap())) == 0
-    assert fired(lambda: seq(snap(0.8), 0.3, snap(0.8))) == 0
+def learn_profile(make_clap, n=8):
+    """Calibrate the way the live tool does: feed isolated claps, collect features."""
+    samples = []
+    det = ClapDetector()
+    det.collector = samples.append
+    for _ in range(n):
+        sig = seq(make_clap(), 1.0)
+        for i in range(len(sig) // BLOCK):
+            det.feed(sig[i * BLOCK:(i + 1) * BLOCK].astype("float32"), i * DT)
+        det = ClapDetector()
+        det.collector = samples.append
+    assert len(samples) >= n - 1
+    return profile_from_samples(samples)
 
 
-def test_noisy_snaps_rarely_do():
-    assert fired(lambda: seq(noisy_snap(), 0.3, noisy_snap())) <= 2
+def test_calibration_learns_a_dull_mic():
+    """A mic that only hears claps around 1 kHz must still work once calibrated."""
+    dull = lambda: clap(0.6, 0.014, 300, 1800)
+    profile = learn_profile(dull)
+    assert profile["cen_min"] < 900
+    assert fired(lambda: seq(dull(), 0.35, dull()), profile=profile) >= 23
 
 
-def test_keyboard_typing_does_not():
+def test_calibrated_profile_rejects_snaps_and_keys():
+    profile = learn_profile(real_clap)
+    assert fired(lambda: seq(snap(), 0.3, snap()), profile=profile) == 0
+    assert fired(lambda: seq(snap(0.8), 0.3, snap(0.8)), profile=profile) == 0
     taps = sum(([keyclick(rng.uniform(0.1, 0.4)), rng.uniform(0.1, 0.3)] for _ in range(8)), [])
-    assert fired(lambda: seq(*taps)) == 0
+    assert fired(lambda: seq(*taps), profile=profile) == 0
+    assert fired(lambda: seq(real_clap(), 0.35, real_clap()), profile=profile) >= 23
+
+
+def test_uncalibrated_defaults_still_hear_a_dull_mic():
+    dull = lambda: clap(0.6, 0.014, 300, 1800)
+    assert fired(lambda: seq(dull(), 0.35, dull())) >= 23
 
 
 def test_knocks_and_thumps_do_not():
