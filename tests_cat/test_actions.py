@@ -19,6 +19,14 @@ def test_pictures_in_every_phrasing():
     assert kind("pictures of golden retrievers") == ("images", "golden retrievers")
 
 
+def test_pictures_asked_with_an_article_before_the_word():
+    assert kind("show me a picture of tony stark") == ("images", "tony stark")
+    assert kind("show me an image of tony stark") == ("images", "tony stark")
+    assert kind("show me a photo of the eiffel tower") == ("images", "eiffel tower")
+    assert kind("find me a pic of iron man") == ("images", "iron man")
+    assert kind("show me the picture of tony stark") == ("images", "tony stark")
+
+
 def test_pictures_without_a_subject_or_as_a_question_go_to_jarvis():
     assert P("show me pictures") is None
     assert P("find pictures") is None
