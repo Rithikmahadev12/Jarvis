@@ -34,6 +34,15 @@ def test_find_me_searches_for_the_thing_not_for_me():
     assert kind("find me") is None
 
 
+def test_open_a_site_and_play_something_is_one_local_action():
+    assert kind("open youtube and play lofi music") == ("youtube", "lofi music")
+    assert kind("open youtube, play lofi beats") == ("youtube", "lofi beats")
+    assert kind("go to youtube then play lofi music on youtube") == ("youtube", "lofi music")
+    assert kind("launch the youtube app and search for cats") == ("youtube", "cats")
+    assert kind("open spotify and play jazz") == ("site", "jazz")
+    assert kind("open youtube and play") is None
+
+
 def test_pictures_without_a_subject_or_as_a_question_go_to_jarvis():
     assert P("show me pictures") is None
     assert P("find pictures") is None

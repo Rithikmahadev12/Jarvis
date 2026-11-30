@@ -19,7 +19,7 @@ import sys
 import webbrowser
 from dataclasses import dataclass
 from typing import Callable, Optional
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com",
@@ -151,6 +151,17 @@ def parse_action(text: str) -> Optional[Action]:
         if _meaningful(q) and len(q.split()) <= 8:
             return _images(q)
         return None
+
+    # --- two-step: "open youtube and play lofi music", "go to spotify then play jazz"
+    m = re.match(r"^(?:open|go to|goto|launch|start|pull up|bring up)\s+(?:the\s+)?(?P<site>youtube|spotify)"
+                 r"(?:\s+(?:app|website|site))?\s*(?:,|&|\band then\b|\band\b|\bthen\b)\s*(?:then\s+)?"
+                 r"(?:play|put on|search(?: for)?|find|watch|queue(?: up)?)\s+(?P<q>.+)$", t)
+    if m:
+        q = _subject(re.sub(r"\s+(?:on|in|from)\s+(?:youtube|spotify)$", "", m.group("q")))
+        if _meaningful(q):
+            if m.group("site") == "youtube":
+                return _youtube(q)
+            return Action("site", "https://open.spotify.com/search/" + quote(q), q, f"Searching {q} on Spotify")
 
     # --- youtube: "play X on youtube", "youtube X", "search youtube for X"
     m = (re.match(r"^(?:play|put on|watch|queue(?: up)?)\s+(?P<q>.+?)\s+(?:on|in|from)\s+youtube$", t)
