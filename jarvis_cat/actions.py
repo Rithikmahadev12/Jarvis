@@ -175,7 +175,7 @@ def parse_action(text: str) -> Optional[Action]:
         return None
 
     # --- web search: "search for X", "google X", "look up X"
-    m = re.match(r"^(?P<verb>search|google|look up|lookup|search up|find)\s+(?:the web\s+|google\s+|online\s+)?(?:for\s+)?(?P<q>.+?)(?:\s+(?:online|on google|on the web))?$", t)
+    m = re.match(r"^(?P<verb>search|google|look up|lookup|search up|find)\s+(?:me\s+)?(?:the web\s+|google\s+|online\s+)?(?:for\s+)?(?P<q>.+?)(?:\s+(?:online|on google|on the web))?$", t)
     if m and (m.group("verb") != "find" or not _QUESTION_LEAD.match(m.group("q"))):
         q = _subject(m.group("q"))
         if _meaningful(q) and len(q.split()) <= 14:
