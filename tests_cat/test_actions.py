@@ -27,6 +27,13 @@ def test_pictures_asked_with_an_article_before_the_word():
     assert kind("show me the picture of tony stark") == ("images", "tony stark")
 
 
+def test_find_me_searches_for_the_thing_not_for_me():
+    assert kind("find me a plumber") == ("search", "plumber")
+    assert kind("find me the best laptop under 500") == ("search", "best laptop under 500")
+    assert kind("find me plumbers near me") == ("search", "plumbers near me")
+    assert kind("find me") is None
+
+
 def test_pictures_without_a_subject_or_as_a_question_go_to_jarvis():
     assert P("show me pictures") is None
     assert P("find pictures") is None
