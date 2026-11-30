@@ -72,10 +72,10 @@ def draw_cat(p: QPainter, size: float, t: float, state: str = "idle",
 
     # shirt
     body = QPainterPath()
-    body.moveTo(-17, 11)
-    body.cubicTo(-21, 22, -20, 36, -15, 42)
+    body.moveTo(-17, 7)                    # collar sits under the chin so the head never floats
+    body.cubicTo(-21, 21, -20, 36, -15, 42)
     body.lineTo(15, 42)
-    body.cubicTo(20, 36, 21, 22, 17, 11)
+    body.cubicTo(20, 36, 21, 21, 17, 7)
     body.closeSubpath()
     p.setPen(_pen())
     p.setBrush(SHIRT)
@@ -92,6 +92,8 @@ def draw_cat(p: QPainter, size: float, t: float, state: str = "idle",
     p.drawText(QRectF(-17, 20, 34, 14), Qt.AlignmentFlag.AlignCenter, "jarvis")
 
     # head: fluffy outline built from the base ellipse plus cheek and brow tufts
+    p.save()
+    p.translate(0, 5)                      # chin overlaps the collar so the head never floats
     head_c = QPointF(0, -14)
     p.setPen(_pen())
     p.setBrush(FUR)
@@ -148,6 +150,8 @@ def draw_cat(p: QPainter, size: float, t: float, state: str = "idle",
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(120, 40, 60))
         p.drawEllipse(QPointF(0, -0.6), 2.6, 2.2)
+
+    p.restore()
 
     if sleeping:
         z = QFont("Segoe UI", 1)
