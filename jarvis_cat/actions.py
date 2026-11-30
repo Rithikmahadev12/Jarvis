@@ -72,6 +72,7 @@ _QUESTION_LEAD = re.compile(r"^(?:how|what|why|when|where|who|which|is|are|do|do
 _FILLER = {"me", "some", "a", "an", "the", "of", "for", "pictures", "picture", "photos", "photo",
            "images", "image", "pics", "pic", "show", "find", "get", "search", "look", "up", "please"}
 _PIC_WORDS = r"(?:pictures?|photos?|images?|pics?)"
+_DET = r"(?:(?:some|a|an|the|any|one|a few|a couple of)\s+)?"   # "a picture of", "an image of"
 
 
 @dataclass(frozen=True)
@@ -137,7 +138,7 @@ def parse_action(text: str) -> Optional[Action]:
         return None
 
     # --- images: "show me pictures of X", "X pictures", "find images of X"
-    m = re.match(rf"^(?:show|find|get|pull up|bring up|look up|search(?: for)?|display|give)\s+(?:me\s+)?(?:some\s+)?"
+    m = re.match(rf"^(?:show|find|get|pull up|bring up|look up|search(?: for)?|display|give)\s+(?:me\s+)?{_DET}"
                  rf"{_PIC_WORDS}\s+(?:of|for|with)\s+(?P<q>.+)$", t)
     if not m:
         m = re.match(rf"^(?:show|find|get|pull up|bring up|display|give)\s+(?:me\s+)?(?P<q>.+?)\s+{_PIC_WORDS}$", t)
