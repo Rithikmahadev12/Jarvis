@@ -103,3 +103,41 @@ def test_run_falls_back_to_the_website_when_the_app_is_missing(monkeypatch):
 def test_unknown_app_says_so_instead_of_running_anything():
     ok, msg = actions.run(Action("app", "definitelynotanapp", "x", "x"))
     assert not ok and "definitelynotanapp" in msg
+
+
+PAGE = ('{"channelRenderer":{"channelId":"UCaaaaaaaaaaaaaaaaaaaaaa"}} '
+        '{"videoRenderer":{"videoId":"jfKfPfyJRdk","title":"lofi"}} '
+        '{"videoRenderer":{"videoId":"5qap5aO4i9A","title":"other"}}')
+
+
+def test_first_video_url_uses_only_a_video_youtube_returned():
+    seen = []
+    url = actions.first_video_url("lofi music", fetch=lambda u: seen.append(u) or PAGE)
+    assert url == "https://www.youtube.com/watch?v=jfKfPfyJRdk"          # channel skipped, first video taken
+    assert seen == ["https://www.youtube.com/results?search_query=lofi+music"]
+
+
+def test_first_video_url_is_none_when_youtube_cannot_be_read():
+    def boom(_u):
+        raise OSError("offline")
+    assert actions.first_video_url("lofi", fetch=boom) is None
+    assert actions.first_video_url("lofi", fetch=lambda u: "<html>no videos here</html>") is None
+    assert actions.first_video_url("lofi", fetch=lambda u: "") is None
+
+
+def test_run_plays_the_first_video_for_a_youtube_action():
+    seen = []
+    act = P("open youtube and play lofi music")
+    ok, msg = actions.run(act, opener=lambda u: seen.append(u) or True,
+                          resolver=lambda q: "https://www.youtube.com/watch?v=jfKfPfyJRdk" if q == "lofi music" else None)
+    assert ok and msg == "Playing lofi music on YouTube"
+    assert seen == ["https://www.youtube.com/watch?v=jfKfPfyJRdk"]
+
+
+def test_run_falls_back_to_the_results_page_when_no_video_is_found():
+    seen = []
+    ok, msg = actions.run(P("play lofi music"), opener=lambda u: seen.append(u) or True, resolver=lambda q: None)
+    assert ok and "results for lofi music" in msg
+    assert seen == ["https://www.youtube.com/results?search_query=lofi+music"]
+    ok, msg = actions.run(P("play lofi music"), opener=lambda u: False, resolver=lambda q: None)
+    assert not ok and "browser" in msg

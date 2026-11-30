@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
 import webbrowser
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -220,13 +221,53 @@ def _launch_app(name: str) -> tuple[bool, str]:
         return False, f"couldn't open {name}: {exc}"
 
 
-def run(action: Action, opener: Callable[[str], bool] = webbrowser.open) -> tuple[bool, str]:
+_VIDEO_ID = re.compile(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"')
+_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+       "Chrome/124.0 Safari/537.36")
+
+
+def _fetch_text(url: str, timeout: float = 6.0) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9",
+                                               "Cookie": "CONSENT=YES+1"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read(3_000_000).decode("utf-8", "replace")
+
+
+def first_video_url(query: str, fetch: Optional[Callable[[str], str]] = None) -> Optional[str]:
+    """The watch URL of the first real video for a YouTube search, read from YouTube's own results page.
+
+    Only a video id YouTube actually returned is ever used. Channels, playlists and Shorts are skipped.
+    Returns None if YouTube can't be reached or its page has no video in it."""
+    try:
+        html = (fetch or _fetch_text)("https://www.youtube.com/results?search_query=" + quote_plus(query))
+    except Exception:
+        return None
+    m = _VIDEO_ID.search(html or "")
+    return ("https://www.youtube.com/watch?v=" + m.group(1)) if m else None
+
+
+def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
+        resolver: Optional[Callable[[str], Optional[str]]] = None) -> tuple[bool, str]:
     """Do it. Returns (ok, sentence the cat can say)."""
     if action.kind == "app":
         ok, msg = _launch_app(action.target)
         if not ok and action.target in SITES:          # no desktop app, so open the website instead
             return run(Action("site", SITES[action.target], action.target, f"Opening {action.target}"), opener)
         return ok, msg
+    if action.kind == "youtube":                       # go straight to the first video, not just the results
+        video = (resolver or first_video_url)(action.label)
+        if video:
+            try:
+                if opener(video):
+                    return True, f"Playing {action.label} on YouTube"
+            except Exception as exc:
+                return False, f"couldn't open the browser: {type(exc).__name__}"
+        spoken = f"I couldn't pick a video, so here are the YouTube results for {action.label}"
+        try:
+            ok = bool(opener(action.target))
+        except Exception as exc:
+            return False, f"couldn't open the browser: {type(exc).__name__}"
+        return (True, spoken) if ok else (False, "I couldn't open your browser")
     try:
         ok = bool(opener(action.target))
     except Exception as exc:
