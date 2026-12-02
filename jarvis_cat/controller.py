@@ -19,6 +19,7 @@ from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
 from .pet import PetWindow
 from .ui import Bubble, Card, CommandBar
+from .watcher import ScreenWatcher
 
 QUIPS = [
     "tap me to teleport",
@@ -121,6 +122,11 @@ class Controller(QObject):
         self.watch_timer = QTimer(self)
         self.watch_timer.timeout.connect(self._watch)
 
+        self.watcher = ScreenWatcher(cfg.get("watcher") or {}, self._cat_rects)
+        self.watcher.settled.connect(self.on_screen_settled)
+        self.settled_png_b64 = ""         # newest settled screen, waiting for the classifier step
+        self.settled_at = 0.0
+
     # ----- startup ------------------------------------------------------
     def start(self, show_now: bool, use_mic: bool) -> None:
         threading.Thread(target=self._boot_server, daemon=True).start()
@@ -190,6 +196,7 @@ class Controller(QObject):
         if self.pet.isVisible():
             return
         self.pet.summon()
+        self.watcher.start()
         self.pet.talk(2.5)
         first = f"Online, {self.title}. Tap to teleport, hold to shut down."
         self.say(first if self.brain_ok or self.brain_msg == "starting"
@@ -207,6 +214,7 @@ class Controller(QObject):
         for w in (self.bar, self.card, self.bubble):
             w.hide()
         self.quip_timer.stop()
+        self.watcher.stop()
         self.pet.dismiss()
 
     def on_double_clap(self) -> None:
@@ -638,6 +646,21 @@ class Controller(QObject):
             self.say(f"{msg}, {self.title}." if ok else f"Couldn't, {self.title}: {msg}.", 3500)
         self.speak(msg)
 
+    # ----- live screen watching ----------------------------------------
+    def _cat_rects(self) -> list:
+        return [w.geometry() for w in (self.pet, self.bubble, self.card, self.bar) if w.isVisible()]
+
+    def on_screen_settled(self) -> None:
+        """The screen changed and then held still. Keep the frame; no server call yet."""
+        if self.shutting_down or not self.pet.isVisible():
+            return
+        png_b64 = self.watcher.grab_png_b64()
+        if not png_b64:
+            return
+        self.settled_png_b64, self.settled_at = png_b64, time.time()
+        if self.watcher.debug:
+            print(f"  watcher : settled screen captured ({len(png_b64) // 1024} KB)")
+
     # ----- cards: replies, approvals, nudges ---------------------------
     def present(self, item: dict, urgent: bool = False) -> None:
         if self.current and urgent and not self.current.get("urgent"):
@@ -753,6 +776,7 @@ class Controller(QObject):
         print("\n  powering down…")
         self.session.end("shutdown")
         self.watch_timer.stop()
+        self.watcher.stop()
         if self.listener:
             self.listener.stop()
         if self.stream:
@@ -773,4 +797,3 @@ class Controller(QObject):
     def _finish(self) -> None:
         self.server.shutdown()
         self.app.quit()
-
