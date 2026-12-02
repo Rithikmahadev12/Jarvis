@@ -149,3 +149,14 @@ def test_parse_send_ignores_normal_requests():
     assert hands.parse_send("text me a summary of this") is None
     assert hands.parse_send("what's the weather") is None
     assert hands.parse_send("@reply") is None
+
+
+def test_settled_screen_is_kept_only_while_the_cat_is_out():
+    ctrl = make()
+    ctrl.watcher.grab_png_b64 = lambda: "QUJD"
+    ctrl.on_screen_settled()
+    assert ctrl.settled_png_b64 == "QUJD" and ctrl.settled_at > 0
+    ctrl.settled_png_b64 = ""
+    ctrl.pet.hide()
+    ctrl.on_screen_settled()
+    assert ctrl.settled_png_b64 == ""
