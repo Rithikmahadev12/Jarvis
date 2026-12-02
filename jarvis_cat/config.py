@@ -30,6 +30,14 @@ DEFAULTS: dict = {
         "poll_seconds": 90,
         "wake": False,        # True lets a nudge summon the cat on its own
     },
+    "watcher": {
+        "enabled": False,          # off until you turn it on in ~/.jarvis-cat.json
+        "fps": 10,                 # local captures per second, nothing is sent anywhere
+        "settle_seconds": 1.0,     # screen must hold still this long before it counts as ready
+        "change_threshold": 0.012, # mean pixel change (0 to 1) that counts as movement
+        "cooldown_seconds": 20.0,  # minimum gap between two ready screens
+        "debug": False,            # print a line each time a settled screen is captured
+    },
     "quips": True,
 }
 
