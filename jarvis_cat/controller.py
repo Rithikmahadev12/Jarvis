@@ -15,8 +15,11 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
 from . import __version__, actions, guard, hands, ideas, jobs, sysinfo, voice
+from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
+from .coach import Coach
+from .overlay import OverlayManager
 from .pet import PetWindow
 from .ui import Bubble, Card, CommandBar
 from .watcher import ScreenWatcher
@@ -53,6 +56,7 @@ class Bridge(QObject):
     action_done = Signal(bool, str)
     speech_done = Signal()
     voice_end = Signal(str)
+    widget_spec = Signal(object, str)      # (spec dict or None, error text)
 
 
 class Controller(QObject):
@@ -127,6 +131,17 @@ class Controller(QObject):
         self.settled_png_b64 = ""         # newest settled screen, waiting for the classifier step
         self.settled_at = 0.0
 
+        # on-demand overlay widgets and the game coach
+        self.overlays = OverlayManager(cfg.get("widgets"), use_hotkeys=bool((cfg.get("widgets") or {}).get("hotkeys", True)))
+        self.overlays.say.connect(self._announce)
+        self.overlays.coach_action.connect(self.on_coach_action)
+        self.overlays.coach_closed.connect(lambda: self.coach.stop("user"))
+        self.coach = Coach(lambda png, game, q, recent: self.client.coach_tip(png, game, q, recent),
+                           self._grab_frame_b64)
+        self.coach.tip.connect(self.on_coach_tip)
+        self.coach.ended.connect(self.on_coach_ended)
+        b.widget_spec.connect(self.on_widget_spec)
+
     # ----- startup ------------------------------------------------------
     def start(self, show_now: bool, use_mic: bool) -> None:
         threading.Thread(target=self._boot_server, daemon=True).start()
@@ -140,6 +155,10 @@ class Controller(QObject):
             if not self.listener.start():
                 self.listener = None
         self.watch_timer.start(2000)
+        if (self.cfg.get("widgets") or {}).get("restore", True):
+            n = self.overlays.restore()
+            if n:
+                print(f"  widgets : restored {n} overlay{'s' if n != 1 else ''}")
         if self.cfg["proactive"]["enabled"]:
             self.nudge_timer.start(int(self.cfg["proactive"]["poll_seconds"]) * 1000)
         print(f"\n  jarvis-cat {__version__}")
@@ -300,6 +319,8 @@ class Controller(QObject):
                 self.bar.hide()
                 self.idea_verdict(v)
                 return
+        if self._handle_overlay_request(text, spoken):
+            return
         is_chip = text in CHIP_PROMPTS
         wants_screen = is_chip or bool(re.search(r"\b(screen|on my display|look at this)\b", text, re.I))
         sendable = hands.parse_send(text) if text not in CHIP_PROMPTS else None
@@ -460,6 +481,143 @@ class Controller(QObject):
         })
         self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) if kind == "reply"
                    else f"Something went wrong, {self.title}.")
+
+    # ----- on-demand overlay widgets and the game coach ------------------
+    def _announce(self, text: str) -> None:
+        """Bubble plus (when voice is on) speech. Also ends the current turn."""
+        if self.pet.isVisible() and not self.card.isVisible():
+            self.say(text, 4200)
+        self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]))
+
+    def _handle_overlay_request(self, text: str, spoken: bool) -> bool:
+        """True if the request was a widget or coach request and has been handled here."""
+        t = (text or "").strip()
+        if not t or t.startswith("@"):
+            return False
+        coach_cmd = coachmod.parse_coach_command(t)
+        if coach_cmd:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self._coach_command(coach_cmd)
+            return True
+        cmd = widgetspec.parse_widget_command(t)
+        if cmd and (self.overlays.count() or cmd[0] == "close_all"):
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self._widget_command(cmd)
+            return True
+        spec = widgetspec.parse_widget_request(t)
+        if spec:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self._spawn_widget(spec)
+            return True
+        if widgetspec.looks_like_widget_request(t) and self.brain_ok:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self.session.mark_busy()
+            self.pet.set_working(True, 8)
+            self.say(f"Designing that, {self.title}.", 2500)
+            threading.Thread(target=self._widget_worker, args=(t,), daemon=True).start()
+            return True
+        return False
+
+    def _spawn_widget(self, spec: dict) -> None:
+        if not self.overlays.spawn(spec):      # spawn() announces itself on success
+            self._announce(f"I couldn't build that one, {self.title}.")
+
+    def _widget_worker(self, text: str) -> None:
+        try:
+            spec = self.client.widget_spec(text)
+            self.bridge.widget_spec.emit(spec, "")
+        except Exception as exc:
+            self.bridge.widget_spec.emit(None, f"{type(exc).__name__}")
+
+    def on_widget_spec(self, spec, err: str) -> None:
+        self.pet.set_working(False)
+        clean = widgetspec.normalize(spec) if spec else None
+        if clean:
+            self._spawn_widget(clean)
+        else:
+            self._announce(f"I couldn't design that one, {self.title}." if not err
+                           else f"The server couldn't design that, {self.title}. It may need the latest update.")
+
+    def _widget_command(self, cmd: tuple) -> None:
+        verb, hint = cmd
+        if verb in ("inc", "dec"):
+            ok, msg = self.overlays.bump(hint, 1 if verb == "inc" else -1)
+        elif verb == "reset":
+            ok, msg = self.overlays.reset(hint)
+        elif verb == "close":
+            n = self.overlays.close_matching(hint)
+            ok, msg = bool(n), "Closed" if n else "I don't see one like that"
+        else:
+            n = self.overlays.close_all()
+            ok, msg = True, f"Cleared {n}" if n else "Nothing was up"
+        self._announce(msg if ok else f"Couldn't, {self.title}. {msg}.")
+
+    def _coach_command(self, cmd: tuple) -> None:
+        kind = cmd[0]
+        if kind == "stop":
+            if self.coach.active:
+                self.coach.stop("user")
+            else:
+                self._announce(f"Coach wasn't on, {self.title}.")
+            return
+        if not self.brain_ok:
+            self._announce(f"Jarvis server is offline, so I can't coach. {self.brain_msg}")
+            return
+        if kind == "start" or not self.coach.active:
+            game = cmd[1] if kind == "start" else ""
+            every = (cmd[2] if kind == "start" else None) or (self.cfg.get("coach") or {}).get("interval_seconds")
+            self.overlays.open_coach(game)
+            self.coach.start(game, every)
+            if kind == "start":
+                self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. I'll check your screen "
+                               f"every {self.coach.interval} seconds and only speak up when it matters. "
+                               f"Close the coach window or say stop coaching to end it.")
+                return
+        self.overlays.coach_text("Looking\u2026")
+        self.coach.ask(cmd[1])
+        self.turn_over()
+
+    def on_coach_action(self, name: str) -> None:
+        if name == "pause":
+            self.coach.set_paused(self.overlays.coach_paused())
+            self.overlays.coach_text("Paused. I'm not looking at your screen." if self.coach.paused else "Back on.")
+        elif name == "ask":
+            self.overlays.coach_text("Looking\u2026")
+            self.coach.ask("What is the single most important thing I should do right now?")
+
+    def on_coach_tip(self, text: str, kind: str) -> None:
+        self.overlays.coach_text(text)
+        if kind != "status" and (self.cfg.get("coach") or {}).get("speak", True) and self.speaker.available \
+                and not self.shutting_down:
+            self.speaker.speak(voice.spoken_version(text, 160))
+
+    def on_coach_ended(self, why: str) -> None:
+        w = self.overlays.coach_window()
+        if w:
+            self.overlays.close(w.wid)
+        if not self.shutting_down and why == "user":
+            self._announce(f"Coach off, {self.title}.")
+
+    def _grab_frame_b64(self) -> str:
+        """One downsized frame of the screen under the mouse, for the coach. Runs on the UI thread."""
+        try:
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            shot = screen.grabWindow(0)
+            if shot.isNull():
+                return ""
+            if shot.width() > 1280:
+                shot = shot.scaledToWidth(1280, Qt.TransformationMode.SmoothTransformation)
+            raw = QByteArray()
+            buf = QBuffer(raw)
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            shot.save(buf, "PNG")
+            return base64.b64encode(bytes(raw)).decode()
+        except Exception:
+            return ""
 
     # ----- business ideas: pitch, verdict, build --------------------------
     def pitch_idea(self, retry: bool = False) -> None:
@@ -775,6 +933,8 @@ class Controller(QObject):
         self.shutting_down = True
         print("\n  powering down…")
         self.session.end("shutdown")
+        self.coach.stop("shutdown")
+        self.overlays.shutdown()
         self.watch_timer.stop()
         self.watcher.stop()
         if self.listener:

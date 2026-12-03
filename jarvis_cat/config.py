@@ -38,6 +38,14 @@ DEFAULTS: dict = {
         "cooldown_seconds": 20.0,  # minimum gap between two ready screens
         "debug": False,            # print a line each time a settled screen is captured
     },
+    "widgets": {
+        "restore": True,           # bring back your counters and timers (with their counts) next launch
+        "hotkeys": True,           # global Ctrl+Alt+F1..F8 so you can count without leaving the game
+    },
+    "coach": {
+        "interval_seconds": 30,    # how often the coach looks at your screen (10 to 300)
+        "speak": True,             # say callouts out loud; false keeps them on the COACH window only
+    },
     "quips": True,
 }
 

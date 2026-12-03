@@ -131,6 +131,20 @@ class JarvisClient:
         r.raise_for_status()
         return str(r.json().get("text") or "").strip()
 
+    def widget_spec(self, text: str) -> dict:
+        """Ask the server to design an overlay widget. Returns raw spec data; the caller validates it."""
+        r = self.http.post(self.base + "/api/cat/widget", json={"text": text}, timeout=30)
+        r.raise_for_status()
+        spec = r.json().get("spec")
+        return spec if isinstance(spec, dict) else {}
+
+    def coach_tip(self, png_b64: str, game: str = "", question: str = "", recent: Optional[list] = None) -> str:
+        """One screen frame in, at most one short callout out. 'PASS' (or empty) means nothing to say."""
+        body = {"image": png_b64, "game": game, "question": question, "recent": list(recent or [])[-4:]}
+        r = self.http.post(self.base + "/api/cat/coach", json=body, timeout=60)
+        r.raise_for_status()
+        return str(r.json().get("tip") or "")
+
     def chat(self, message: str, screen: str = "") -> str:
         body = {
             "message": message,

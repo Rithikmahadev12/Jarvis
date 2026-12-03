@@ -5378,6 +5378,8 @@ app.post("/api/cat/screen", async (req, res) => {
 
 // Cat build hand-off: runs an approved idea in the background so the cat can be closed (see cat-jobs.js).
 try { require("./cat-jobs").mount(app); } catch (e) { console.error("[CAT-JOBS] not mounted:", e.message); }
+// Cat overlay widgets + game coach (see cat-widgets.js).
+try { require("./cat-widgets").mount(app); } catch (e) { console.error("[CAT-WIDGETS] not mounted:", e.message); }
 
 app.post("/api/chat", async (req, res) => {
   let { message, sessionId, userName, userTitle, memories, moodContext, cameraActive, cameraViewOpen, screenActive, userTimezone, attachments, source } = req.body;
