@@ -9,13 +9,22 @@ How it works, in plain terms:
   * One request at a time. A slow reply never stacks up more. Repeats are dropped.
   * Say "coach, where should I land?" to ask a question right now.
 
-The pure parts (parse_coach_command, clean_tip, is_repeat) have no Qt and are covered by tests.
+FAST MODE (FastCoach, the default): same rules, same visible window, but it watches at about 2 frames a second.
+  * The cat grabs a small JPEG every 500 ms and compares a 32x18 grayscale thumbnail to the last frame it sent.
+    Nothing changed on screen (menu, loading, spectating) means nothing is sent.
+  * Frames go straight to Ollama running on Jarvis's sandbox PC. One request at a time, and the NEWEST frame always
+    wins: while the model is busy, older frames are simply replaced. A reply to a frame older than MAX_AGE is dropped.
+  * Callouts are spaced at least TIP_GAP seconds apart so the coach talks about what matters instead of everything.
+  * If the sandbox can't be reached it falls back to the slow server path (one look per SERVER_GAP seconds).
+
+The pure parts (parse_coach_command, clean_tip, is_repeat, frame_delta, fast_prompt) have no Qt and are covered by tests.
 """
 
 from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -189,3 +198,246 @@ class Coach(QObject):
         elif text and not is_repeat(text, self.recent):
             self.recent.append(text)
             self.tip.emit(text, "tip")
+
+
+# ------------------------------------------------------------------------------------------- fast mode
+DEFAULT_FPS, MIN_FPS, MAX_FPS = 2.0, 0.5, 4.0
+FRAME_WIDTH, ASK_WIDTH = 448, 768     # px wide: watching frames stay tiny, an explicit question gets a closer look
+DIFF_MIN = 3.0                        # mean absolute change (0..255) on the thumbnail that counts as "something moved"
+IDLE_REFRESH = 10.0                   # look again after this many seconds even if nothing moved
+MAX_AGE = 8.0                         # drop a reply to a frame older than this: the moment has passed
+TIP_GAP, MIN_TIP_GAP, MAX_TIP_GAP = 6.0, 3.0, 120.0
+SERVER_GAP = 10.0                     # slow fallback path: one look per this many seconds
+KEEPALIVE_EVERY = 60                  # seconds between heartbeats that keep the sandbox PC from idling out
+BOOT_POLL, BOOT_LIMIT = 4.0, 12 * 60  # first ever start installs Ollama and pulls the model: allow minutes
+
+
+def clamp_fps(value) -> float:
+    try:
+        return min(max(float(value), MIN_FPS), MAX_FPS)
+    except (TypeError, ValueError):
+        return DEFAULT_FPS
+
+
+def clamp_gap(value) -> float:
+    try:
+        return min(max(float(value), MIN_TIP_GAP), MAX_TIP_GAP)
+    except (TypeError, ValueError):
+        return TIP_GAP
+
+
+def frame_delta(a: Optional[bytes], b: Optional[bytes]) -> float:
+    """Mean absolute difference of two equal-size grayscale thumbnails, 0..255. Missing or mismatched = 255 (changed)."""
+    if not a or not b or len(a) != len(b):
+        return 255.0
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def fast_prompt(game: str, question: str, recent: list) -> str:
+    """Short, blunt instructions: small vision models answer short prompts far better than long rule lists."""
+    g = (game or "").strip()[:40] or "a video game"
+    if question:
+        return f"This is a screenshot of {g}. {str(question).strip()[:300]} Answer in one short sentence."
+    avoid = "; ".join(str(r)[:80] for r in (recent or [])[-3:])
+    avoid = f" Do not repeat: {avoid}." if avoid else ""
+    return (f"This is a screenshot of {g}. You are the player's coach. In under 15 words, give the single most useful "
+            f"thing to do right now: storm or zone, low health, low materials, an enemy nearby, or a better position."
+            f"{avoid} If this is a menu, lobby or loading screen, answer exactly: PASS")
+
+
+class FastCoach(Coach):
+    """~2 fps capture, newest-frame-wins analysis on Jarvis's sandbox PC. Same signals as Coach, so the UI is unchanged.
+
+    Threads: capture runs on the UI thread (Qt needs it), one worker does the network, one short-lived boot thread
+    wakes the sandbox. Everything the UI thread must touch (timers) goes through signals.
+    """
+
+    fast = True
+    _ready = Signal(str, str)          # boot thread -> UI thread: (url, model)
+    _boot_failed = Signal(str)         # boot thread -> UI thread: why
+
+    def __init__(self, ask_server: Callable[..., str], grab_fast: Callable[[int], Optional[tuple]],
+                 open_session: Callable[[], dict], keepalive: Callable[[], bool],
+                 ask_direct: Callable[[str, str, str, str], str], fps=None, tip_gap=None, max_age: float = MAX_AGE,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        """grab_fast(width) -> (jpeg_b64, thumbnail_bytes) | None.   open_session() -> {'ready', 'url', 'model'}.
+        keepalive() -> bool sandbox still alive.   ask_direct(url, model, prompt, jpeg_b64) -> text."""
+        super().__init__(ask_server, lambda: "")
+        self._grab_fast, self._open_session, self._keepalive, self._ask_direct = grab_fast, open_session, keepalive, ask_direct
+        self.fps, self.default_gap, self.tip_gap = clamp_fps(fps), clamp_gap(tip_gap), clamp_gap(tip_gap)
+        self.max_age, self._clock = max_age, clock
+        self.mode = "boot"             # boot (waking the PC) | direct (fast path) | server (slow fallback)
+        self.url = self.model = ""
+        self.latency = 0.0
+        self._slot: Optional[tuple] = None          # (captured_at, jpeg_b64, thumb, question): ONE slot, newest wins
+        self._lock = threading.Lock()
+        self._last_sig: Optional[bytes] = None
+        self._last_sent = self._last_tip = 0.0
+        self._cap_timer = QTimer(self)
+        self._cap_timer.timeout.connect(self._capture)
+        self._ka_timer = QTimer(self)
+        self._ka_timer.timeout.connect(self._ping)
+        self._ready.connect(self._on_ready)
+        self._boot_failed.connect(self._on_boot_failed)
+
+    # ------------------------------------------------------------------ lifecycle
+    def start(self, game: str = "", interval: Optional[int] = None) -> None:
+        """`interval` (from "...every 20 seconds") is the minimum gap between spoken callouts in fast mode."""
+        self.game = game
+        self.tip_gap = clamp_gap(interval) if interval else self.default_gap
+        self.interval = int(self.tip_gap)
+        self.recent.clear()
+        self.active, self.paused, self.busy, self.fails = True, False, False, 0
+        self.mode, self.latency = "boot", 0.0
+        with self._lock:
+            self._slot = None
+        self._last_sig, self._last_sent, self._last_tip = None, 0.0, 0.0
+        self._gen += 1
+        gen = self._gen
+        self.tip.emit("Waking Jarvis's PC\u2026", "status")
+        threading.Thread(target=self._boot, args=(gen,), daemon=True).start()
+        threading.Thread(target=self._loop, args=(gen,), daemon=True).start()
+
+    def stop(self, why: str = "user") -> None:
+        if not self.active:
+            return
+        self._cap_timer.stop()
+        self._ka_timer.stop()
+        with self._lock:
+            self._slot = None
+        super().stop(why)
+
+    def ask(self, question: str) -> None:
+        """Answer a spoken question about what is on screen right now, using a closer look than the watching frames."""
+        if self.mode == "boot":
+            self.tip.emit("Still waking Jarvis's PC, one moment.", "status")
+            return
+        frame = self._grab_fast(ASK_WIDTH)
+        if frame:
+            self.on_frame(frame[0], frame[1], question or "What should I do right now?")
+
+    # ------------------------------------------------------------------ boot
+    def _boot(self, gen: int) -> None:
+        deadline = self._clock() + BOOT_LIMIT
+        while gen == self._gen and self._clock() < deadline:
+            try:
+                info = self._open_session() or {}
+            except Exception as exc:
+                if gen == self._gen:
+                    self._boot_failed.emit(str(exc)[:160] or type(exc).__name__)
+                return
+            if info.get("ready") and info.get("url"):
+                if gen == self._gen:
+                    self._ready.emit(str(info["url"]), str(info.get("model") or ""))
+                return
+            time.sleep(BOOT_POLL)
+        if gen == self._gen:
+            self._boot_failed.emit("Jarvis's PC took too long to start.")
+
+    def _on_ready(self, url: str, model: str) -> None:
+        if not self.active:
+            return
+        self.url, self.model, self.mode, self.fails = url, model, "direct", 0
+        self._cap_timer.start(int(1000 / self.fps))
+        self._ka_timer.start(KEEPALIVE_EVERY * 1000)
+        self.tip.emit(f"Watching at {self.fps:g} frames a second.", "status")
+
+    def _on_boot_failed(self, why: str) -> None:
+        if not self.active:
+            return
+        self.mode, self.fails = "server", 0
+        self._cap_timer.start(int(1000 / self.fps))
+        self.tip.emit(f"Jarvis's PC isn't available ({why}). Using the slow path: one look every "
+                      f"{int(SERVER_GAP)} seconds.", "status")
+
+    def _ping(self) -> None:
+        if self.active and self.mode == "direct":
+            threading.Thread(target=self._keepalive_work, args=(self._gen,), daemon=True).start()
+
+    def _keepalive_work(self, gen: int) -> None:
+        try:
+            alive = self._keepalive()
+        except Exception:
+            return                                   # a missed heartbeat is not fatal; the next one retries
+        if not alive and gen == self._gen and self.mode == "direct":
+            self.mode = "boot"                       # sandbox was reaped: stop sending, wake it again
+            self.tip.emit("Jarvis's PC went to sleep. Waking it.", "status")
+            self._boot(gen)
+
+    # ------------------------------------------------------------------ capture (UI thread)
+    def _capture(self) -> None:
+        if not self.active or self.paused or self.mode not in ("direct", "server"):
+            return
+        frame = self._grab_fast(FRAME_WIDTH)
+        if frame:
+            self.on_frame(frame[0], frame[1])
+
+    def on_frame(self, jpeg_b64: str, thumb: Optional[bytes], question: str = "") -> bool:
+        """Gate a captured frame into the single slot. True if it will be analysed (an older unsent frame is replaced)."""
+        now = self._clock()
+        forced = bool(question) or self.mode == "server"
+        if not forced and frame_delta(thumb, self._last_sig) < DIFF_MIN and now - self._last_sent < IDLE_REFRESH:
+            return False
+        with self._lock:
+            self._slot = (now, jpeg_b64, thumb, question)
+        return True
+
+    # ------------------------------------------------------------------ worker
+    def _loop(self, gen: int) -> None:
+        while gen == self._gen:
+            if not self.process_one(gen):
+                time.sleep(0.05)
+
+    def process_one(self, gen: Optional[int] = None) -> bool:
+        """Analyse the newest frame if there is one. True if it did any work (the loop sleeps briefly otherwise)."""
+        gen = self._gen if gen is None else gen
+        with self._lock:
+            slot, self._slot = self._slot, None
+        if not slot:
+            return False
+        captured, jpeg, thumb, question = slot
+        now = self._clock()
+        if self.paused and not question:
+            return False
+        if self.mode == "server" and not question and now - self._last_sent < SERVER_GAP:
+            return False                              # slow path: drop the frame, a newer one will come
+        self._last_sig, self._last_sent = thumb, now
+        self.busy = True
+        try:
+            if self.mode == "direct":
+                raw = self._ask_direct(self.url, self.model, fast_prompt(self.game, question, self.recent), jpeg)
+            else:
+                raw = self._ask_server(jpeg, self.game, question, list(self.recent[-4:]))
+            err = None
+        except Exception as exc:
+            raw, err = "", exc
+        if gen != self._gen:
+            return True
+        self.busy = False
+        if err is not None:
+            self._on_error(err)
+            return True
+        self.fails = 0
+        done = self._clock()
+        age = done - captured
+        self.latency = age if not self.latency else 0.7 * self.latency + 0.3 * age
+        text = clean_tip(raw)
+        if question:
+            self.tip.emit(text or "I couldn't see enough on screen to answer that.", "answer")
+        elif age <= self.max_age and text and not is_repeat(text, self.recent) and done - self._last_tip >= self.tip_gap:
+            self._last_tip = done
+            self.recent.append(text)
+            self.tip.emit(text, "tip")
+        return True
+
+    def _on_error(self, err: Exception) -> None:
+        self.fails += 1
+        if self.fails < FAIL_LIMIT:
+            return
+        self.fails = 0
+        if self.mode == "direct":
+            self.mode = "server"                       # worker thread: only flips a flag, timers keep running
+            self.tip.emit(f"Jarvis's PC stopped answering ({type(err).__name__}). Using the slow path.", "status")
+            return
+        self.tip.emit(f"Couldn't reach the coach brain ({type(err).__name__}). Stopping.", "status")
+        self._give_up.emit()
