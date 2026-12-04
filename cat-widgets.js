@@ -9,6 +9,13 @@
 //   POST /api/cat/coach   { image, game?, question?, recent?[] }     -> { ok, tip }
 //        One frame of the player's screen in, at most one short callout out ("PASS" means say nothing).
 //        Nothing is stored. The frame is held in memory for the length of the request.
+//
+//   POST /api/cat/coach/session  {}  -> { ok, ready, url?, model?, error? }
+//        FAST coach. Boots (first time: installs and pulls) the sandbox Ollama and exposes it, then hands the
+//        cat a direct URL so it can stream small frames at about 2 fps without relaying through this server.
+//        Never blocks: a cold sandbox answers { ready:false } immediately and the cat polls until ready.
+//   POST /api/cat/coach/keepalive {} -> { ok, alive }
+//        The cat pings this every minute while coaching so the sandbox is not reaped as idle mid-match.
 
 const GroqJSON = require("./groq-json");
 
@@ -70,6 +77,44 @@ function mount(app) {
       return res.json({ ok: true, tip: String(tip || "").trim().slice(0, 600) });
     } catch (e) {
       return res.status(500).json({ error: e.message });
+    }
+  });
+
+  // ---- fast coach: sandbox Ollama, streamed to directly ----------------------------------------------------
+  let coachBoot = null, coachInfo = null, coachErr = null;
+  const Computer = () => require("./computer");
+
+  app.post("/api/cat/coach/session", async (req, res) => {
+    try {
+      const C = Computer();
+      if (!C.isDesktopConfigured()) {
+        return res.status(503).json({ ok: false, error: "Jarvis's sandbox PC isn't set up (E2B_API_KEY missing)." });
+      }
+      if (!C.isDesktopRunning()) coachInfo = null;               // sandbox was reaped since last time
+      if (coachInfo) return res.json({ ok: true, ready: true, ...coachInfo });
+      if (coachErr) {
+        const error = coachErr; coachErr = null;
+        return res.status(502).json({ ok: false, error });
+      }
+      if (!coachBoot) {
+        coachBoot = C.ensureCoachEndpoint()
+          .then(info => { coachInfo = info; })
+          .catch(e => { coachErr = e.message || String(e); })
+          .finally(() => { coachBoot = null; });
+      }
+      return res.json({ ok: true, ready: false });
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post("/api/cat/coach/keepalive", async (_req, res) => {
+    try {
+      const alive = await Computer().touchDesktop();
+      if (!alive) coachInfo = null;
+      return res.json({ ok: true, alive });
+    } catch (e) {
+      return res.status(500).json({ ok: false, alive: false, error: e.message });
     }
   });
 }
