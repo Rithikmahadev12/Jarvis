@@ -6,8 +6,10 @@
 //        five kinds (counter, timer, stopwatch, checklist, note). The cat re-validates it before drawing, so a
 //        model can pick a layout but can never make a window run anything.
 //
-//   POST /api/cat/coach   { image, game?, question?, recent?[] }     -> { ok, tip }
+//   POST /api/cat/coach   { image, game?, question?, recent?[], trigger?, activity? }  -> { ok, tip }
 //        One frame of the player's screen in, at most one short callout out ("PASS" means say nothing).
+//        The cat only sends a frame when something is worth asking about (a question, a scene change that
+//        settled, a taught cue, or a check-in while the action is live). trigger and activity say which.
 //        Nothing is stored. The frame is held in memory for the length of the request.
 
 const GroqJSON = require("./groq-json");
@@ -23,11 +25,13 @@ Rules: pick the single closest kind. Titles are 1 to 4 words, no emoji. A "score
 Something that must be counted by hand is a counter. A countdown is a timer. Never invent other kinds or extra keys.
 If the request cannot be shown as one of these, reply {"kind":"note","title":"Note","text":"<one short helpful line>"}.`;
 
-function coachPrompt({ game, question, recent }) {
+function coachPrompt({ game, question, recent, trigger, activity }) {
   const g = (game || "").trim().slice(0, 40) || "the game on screen";
   const seen = (Array.isArray(recent) ? recent : []).slice(-4).map(s => `- ${String(s).slice(0, 160)}`).join("\n");
   const base = `You are a sharp, calm esports coach watching a live frame of the player's screen. The game is ${g}.
-Small overlay windows (a COACH panel, counters, timers) may sit on top of the game. Ignore them.`;
+Small overlay windows (a COACH panel, counters, timers) may sit on top of the game. Ignore them.
+Why you were shown this frame: ${String(trigger || "routine check").slice(0, 120)}. How much the screen was moving lately: ${String(activity || "unknown").slice(0, 20)}.
+A sharp scene change that settled often means a death screen, a new area, a match start or a loading screen: if it is a menu or a spectate view, reply PASS.`;
   if (question) {
     return `${base}
 The player asks: "${String(question).slice(0, 300)}"

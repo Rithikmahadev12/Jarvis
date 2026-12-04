@@ -15,12 +15,14 @@ from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import QApplication, QMenu
 
 from . import __version__, actions, guard, hands, ideas, jobs, sysinfo, voice
-from . import coach as coachmod, widgetspec
+from . import coach as coachmod, cues as cuesmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
+from .capture import CaptureEngine
 from .coach import Coach
 from .overlay import OverlayManager
 from .pet import PetWindow
+from .senses import Senses
 from .ui import Bubble, Card, CommandBar
 from .watcher import ScreenWatcher
 
@@ -136,8 +138,14 @@ class Controller(QObject):
         self.overlays.say.connect(self._announce)
         self.overlays.coach_action.connect(self.on_coach_action)
         self.overlays.coach_closed.connect(lambda: self.coach.stop("user"))
-        self.coach = Coach(lambda png, game, q, recent: self.client.coach_tip(png, game, q, recent),
-                           self._grab_frame_b64)
+        self.engine = CaptureEngine(cfg.get("capture"))
+        self.senses = Senses(cfg, self.overlays, self.engine)
+        self.senses.say.connect(self._announce)
+        self.coach = Coach(lambda png, game, q, recent, trigger="", activity="":
+                           self.client.coach_tip(png, game, q, recent, trigger, activity),
+                           self.engine, cfg.get("coach"))
+        self.senses.coach_ask.connect(self.coach.cue_ask)
+        self.cue_hint_given = False
         self.coach.tip.connect(self.on_coach_tip)
         self.coach.ended.connect(self.on_coach_ended)
         b.widget_spec.connect(self.on_widget_spec)
@@ -159,6 +167,9 @@ class Controller(QObject):
             n = self.overlays.restore()
             if n:
                 print(f"  widgets : restored {n} overlay{'s' if n != 1 else ''}")
+        n = self.senses.restore()
+        if n:
+            print(f"  cues    : watching for {n} thing{'s' if n != 1 else ''} you taught me")
         if self.cfg["proactive"]["enabled"]:
             self.nudge_timer.start(int(self.cfg["proactive"]["poll_seconds"]) * 1000)
         print(f"\n  jarvis-cat {__version__}")
@@ -500,6 +511,16 @@ class Controller(QObject):
             self.bar.hide()
             self._coach_command(coach_cmd)
             return True
+        cue_cmd = cuesmod.parse_cue_command(t)
+        if cue_cmd:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            msg = self.senses.handle(cue_cmd)
+            if msg:
+                self._announce(msg)
+            else:
+                self.turn_over()
+            return True
         cmd = widgetspec.parse_widget_command(t)
         if cmd and (self.overlays.count() or cmd[0] == "close_all"):
             self.voice_turn = spoken or self.session.active
@@ -525,6 +546,9 @@ class Controller(QObject):
     def _spawn_widget(self, spec: dict) -> None:
         if not self.overlays.spawn(spec):      # spawn() announces itself on success
             self._announce(f"I couldn't build that one, {self.title}.")
+        elif spec.get("kind") == "counter" and not self.cue_hint_given:
+            self.cue_hint_given = True         # once per session, bubble only
+            self.say("Want it to count by itself? Say learn it when the thing is on screen, or press Ctrl+Alt+L.", 6500)
 
     def _widget_worker(self, text: str) -> None:
         try:
@@ -569,13 +593,13 @@ class Controller(QObject):
             return
         if kind == "start" or not self.coach.active:
             game = cmd[1] if kind == "start" else ""
-            every = (cmd[2] if kind == "start" else None) or (self.cfg.get("coach") or {}).get("interval_seconds")
+            every = (cmd[2] if kind == "start" else None) or (self.cfg.get("coach") or {}).get("heartbeat_seconds")
             self.overlays.open_coach(game)
             self.coach.start(game, every)
             if kind == "start":
-                self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. I'll check your screen "
-                               f"every {self.coach.interval} seconds and only speak up when it matters. "
-                               f"Close the coach window or say stop coaching to end it.")
+                self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. I'm watching your game on this "
+                               f"computer and I'll speak up when something changes, or every {self.coach.interval} "
+                               f"seconds while the action is live. Close the coach window or say stop coaching to end it.")
                 return
         self.overlays.coach_text("Looking\u2026")
         self.coach.ask(cmd[1])
@@ -934,6 +958,7 @@ class Controller(QObject):
         print("\n  powering down…")
         self.session.end("shutdown")
         self.coach.stop("shutdown")
+        self.senses.shutdown()
         self.overlays.shutdown()
         self.watch_timer.stop()
         self.watcher.stop()

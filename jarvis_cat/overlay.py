@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication, QCursor, QPainter, QPa
 from PySide6.QtWidgets import QApplication, QWidget
 
 from . import config, widgetspec as W
+from .capture import exclude_from_capture
 from .hotkeys import Hotkeys
 
 HEADER = 28
@@ -552,6 +553,7 @@ class OverlayManager(QObject):
         self.last_wid = wid
         w.show()
         w.raise_()
+        self._hide_from_capture(w)
         self._bind(w)
         self._save_timer.start()
         if announce:
@@ -653,6 +655,11 @@ class OverlayManager(QObject):
         self.widgets[wid] = w
         w.show()
         w.raise_()
+        self._hide_from_capture(w)
+
+    def _hide_from_capture(self, w: "OverlayWidget") -> None:
+        if (self.cfg or {}).get("hide_from_capture", True):
+            exclude_from_capture(int(w.winId()))
 
     def coach_text(self, text: str) -> None:
         w = self.coach_window()

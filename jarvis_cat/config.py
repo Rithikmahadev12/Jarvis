@@ -41,9 +41,21 @@ DEFAULTS: dict = {
     "widgets": {
         "restore": True,           # bring back your counters and timers (with their counts) next launch
         "hotkeys": True,           # global Ctrl+Alt+F1..F8 so you can count without leaving the game
+        "hide_from_capture": True, # your counters and the COACH window never show up in what the coach or a cue sees
+    },
+    "capture": {
+        "window_hints": ["GeForce NOW"],  # window titles to follow, first match wins; else the window you are in
+        "ceiling_fps": 60,         # the most it will ever try. It settles at what your PC can really hold
+        "floor_fps": 5,
+        "idle_fps": 12,            # only while the picture is completely still
+        "cpu_budget_cores": 1.0,   # about how much CPU capture plus cue-matching may use
+        "analysis_width": 1280,    # frames are shrunk to this width for matching and for the coach
+        "hotkeys": True,           # Ctrl+Alt+L opens the teach screen without waiting on voice
     },
     "coach": {
-        "interval_seconds": 30,    # how often the coach looks at your screen (10 to 300)
+        "heartbeat_seconds": 20,   # check-in while the action is live (8 to 300); skipped while the screen is still
+        "min_gap_seconds": 6,      # never two looks closer than this
+        "max_per_minute": 6,       # vision-quota guard. Your own questions get double this
         "speak": True,             # say callouts out loud; false keeps them on the COACH window only
     },
     "quips": True,

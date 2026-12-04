@@ -53,13 +53,41 @@ You can also tap the number, scroll over it, or say "plus one" / "minus one" / "
 "close the chest counter" / "close all widgets". Counters and timers come back next launch
 (`"widgets": {"restore": false}` in `~/.jarvis-cat.json` turns that off).
 
+## Teach it what to watch for (no per-game code)
+
+Nothing in this project knows what a chest is. You teach Jarvis by showing it:
+
+1. "Show me a counter for every chest I open." A counter appears.
+2. When the thing is on screen, say **"learn it"** (or press **Ctrl+Alt+L**). The last few seconds of your game
+   freeze on a full-screen picker. Step back with the arrow keys to the moment it was up, drag a tight box around it.
+   If capture was not running yet, Jarvis starts it, says so, and you say "learn it" again once it is on screen.
+3. From then on every captured frame is checked locally. Each time it appears the counter goes up by one.
+
+"Learn it as a chest", "learn it, it moves" (search the whole screen instead of near where you showed it),
+"what are you watching for", "forget the chest cue", "stop auto counting". Closing the counter with its X also
+stops its cue. Cues are saved in `~/.jarvis-cat/cues.json` and come back next launch.
+
+Tips: pick a part with text or an icon (a plain colour block is rejected as too plain); keep the box tight; if the
+game is windowed, keep it the same size. The hotkeys (Ctrl+Alt+F1..) still work as a backup.
+
+## Screen capture (what the coach and cues see)
+
+The cat follows your GeForce NOW window (`"capture": {"window_hints": ["GeForce NOW"]}`, else the window you are
+in) and grabs it at the best rate your PC can sustain: it aims for 60 fps, measures what each frame really costs
+(grab plus all analysis plus CPU use), and settles where it has 20% headroom. It idles to 12 fps only while the
+picture is completely still. Backends: **dxcam** (GPU, fastest, primary monitor; `pip install dxcam`) then **mss**.
+Your counters and the COACH window are hidden from capture so they never confuse it. Use borderless fullscreen;
+exclusive fullscreen can capture black. Everything stays on your computer until the coach decides to ask the server.
+
 ## Game coach
 
 "Hey Jarvis, be my Fortnite coach for this game." A COACH window appears (red dot = live, X = stop).
-Every 30 seconds (`"coach": {"interval_seconds": 30}`, 10 to 300) the cat sends one downsized frame of the
-screen under your mouse to your Jarvis server and gets back at most one short callout, spoken and shown.
-It stays quiet when there is nothing worth saying. Ask anything on demand: "coach, where should I land?".
-Say "stop coaching" or close the window to end it; nothing is sampled when it is off.
+The coach watches locally and only sends your server a frame when something is worth asking about:
+you ask ("coach, where should I land?" or the Ask button), the scene changed sharply and then settled (death
+screen, new area, match start), a cue you taught it asks for coaching, or a check-in while the action is live
+(`"coach": {"heartbeat_seconds": 20}`, 8 to 300, skipped while the screen is still). A minimum gap
+(`min_gap_seconds`, 6) and a cap (`max_per_minute`, 6; your own questions get double) protect your vision quota.
+It replies PASS when there is nothing worth saying. Say "stop coaching" or close the window to end it.
 `"coach": {"speak": false}` keeps callouts on the window only. Needs the updated server (`cat-widgets.js`).
 
 ## Flags

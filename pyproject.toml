@@ -13,6 +13,9 @@ dependencies = [
     "soundfile>=0.12",
     "numpy>=1.23",
     "requests>=2.28",
+    "opencv-python-headless>=4.8",
+    "mss>=9.0",
+    "dxcam>=0.0.5; sys_platform == 'win32'",
 ]
 
 [project.scripts]

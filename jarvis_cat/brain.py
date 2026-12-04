@@ -138,9 +138,12 @@ class JarvisClient:
         spec = r.json().get("spec")
         return spec if isinstance(spec, dict) else {}
 
-    def coach_tip(self, png_b64: str, game: str = "", question: str = "", recent: Optional[list] = None) -> str:
-        """One screen frame in, at most one short callout out. 'PASS' (or empty) means nothing to say."""
-        body = {"image": png_b64, "game": game, "question": question, "recent": list(recent or [])[-4:]}
+    def coach_tip(self, png_b64: str, game: str = "", question: str = "", recent: Optional[list] = None,
+                  trigger: str = "", activity: str = "") -> str:
+        """One screen frame in, at most one short callout out. 'PASS' (or empty) means nothing to say.
+        trigger says why this frame was sent; activity is calm, moderate or busy (how much the screen was moving)."""
+        body = {"image": png_b64, "game": game, "question": question, "recent": list(recent or [])[-4:],
+                "trigger": trigger, "activity": activity}
         r = self.http.post(self.base + "/api/cat/coach", json=body, timeout=60)
         r.raise_for_status()
         return str(r.json().get("tip") or "")
