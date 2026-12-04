@@ -556,6 +556,23 @@ async function approveCandidate(id, userKey) {
   }
 }
 
+// ---- trackAndClaimBounties ----
+// Scans for new bounties and automatically claims them for the given userKey.
+async function trackAndClaimBounties(userKey) {
+  const scanResult = await scanForBounties();
+  if (scanResult.error) return { error: scanResult.error };
+  const claimed = [];
+  // Combine both easy and medium queues
+  const candidates = [...scanResult.queued, ...scanResult.flagged_medium];
+  for (const q of candidates) {
+    const claim = claimCandidate(q.id, userKey);
+    if (claim && !claim.error) {
+      claimed.push(claim);
+    }
+  }
+  return { claimed };
+}
+
 // Records that a bounty actually got paid — there's no on-chain
 // poller for this (unlike the store), since payment can land however
 // the maintainer chose to send it, so this is a manual "yep, it came
