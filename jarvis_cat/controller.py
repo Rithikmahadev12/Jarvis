@@ -11,7 +11,7 @@ import time
 from typing import Optional
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
 from . import __version__, actions, guard, hands, ideas, jobs, sysinfo, voice
@@ -136,8 +136,16 @@ class Controller(QObject):
         self.overlays.say.connect(self._announce)
         self.overlays.coach_action.connect(self.on_coach_action)
         self.overlays.coach_closed.connect(lambda: self.coach.stop("user"))
-        self.coach = Coach(lambda png, game, q, recent: self.client.coach_tip(png, game, q, recent),
-                           self._grab_frame_b64)
+        slow_tip = lambda png, game, q, recent: self.client.coach_tip(png, game, q, recent)   # noqa: E731
+        ccfg = cfg.get("coach") or {}
+        if str(ccfg.get("mode", "fast")).lower() == "classic":
+            self.coach = Coach(slow_tip, self._grab_frame_b64)
+        else:
+            self.coach = coachmod.FastCoach(
+                slow_tip, self._grab_fast_frame,
+                lambda: self.client.coach_session(), lambda: self.client.coach_keepalive(),
+                lambda url, model, prompt, jpeg: self.client.coach_direct(url, model, prompt, jpeg),
+                fps=ccfg.get("fps"), tip_gap=ccfg.get("tip_gap_seconds"))
         self.coach.tip.connect(self.on_coach_tip)
         self.coach.ended.connect(self.on_coach_ended)
         b.widget_spec.connect(self.on_widget_spec)
@@ -569,13 +577,21 @@ class Controller(QObject):
             return
         if kind == "start" or not self.coach.active:
             game = cmd[1] if kind == "start" else ""
-            every = (cmd[2] if kind == "start" else None) or (self.cfg.get("coach") or {}).get("interval_seconds")
+            fast = bool(getattr(self.coach, "fast", False))
+            every = cmd[2] if kind == "start" else None
+            if not fast:
+                every = every or (self.cfg.get("coach") or {}).get("interval_seconds")
             self.overlays.open_coach(game)
             self.coach.start(game, every)
             if kind == "start":
-                self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. I'll check your screen "
-                               f"every {self.coach.interval} seconds and only speak up when it matters. "
-                               f"Close the coach window or say stop coaching to end it.")
+                if fast:
+                    self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. Waking my PC now, the "
+                                   f"first time takes a few minutes. Then I'll watch at {self.coach.fps:g} frames a second "
+                                   f"and only speak up when it matters. Close the coach window or say stop coaching to end it.")
+                else:
+                    self._announce(f"Coach is on{' for ' + game if game else ''}, {self.title}. I'll check your screen "
+                                   f"every {self.coach.interval} seconds and only speak up when it matters. "
+                                   f"Close the coach window or say stop coaching to end it.")
                 return
         self.overlays.coach_text("Looking\u2026")
         self.coach.ask(cmd[1])
@@ -618,6 +634,27 @@ class Controller(QObject):
             return base64.b64encode(bytes(raw)).decode()
         except Exception:
             return ""
+
+    def _grab_fast_frame(self, width: int = 448):
+        """For the fast coach: (small JPEG base64, 32x18 grayscale thumbnail bytes) of the screen under the mouse.
+        JPEG at 448px is about 20 KB, so it travels in milliseconds. Runs on the UI thread."""
+        try:
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+            shot = screen.grabWindow(0)
+            if shot.isNull():
+                return None
+            small = shot if shot.width() <= width else shot.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+            thumb = small.scaled(32, 18, Qt.AspectRatioMode.IgnoreAspectRatio,
+                                 Qt.TransformationMode.FastTransformation).toImage()
+            thumb = thumb.convertToFormat(QImage.Format.Format_Grayscale8)
+            sig = bytes(thumb.constBits())[:32 * 18]
+            raw = QByteArray()
+            buf = QBuffer(raw)
+            buf.open(QIODevice.OpenModeFlag.WriteOnly)
+            small.save(buf, "JPG", 70)
+            return base64.b64encode(bytes(raw)).decode(), sig
+        except Exception:
+            return None
 
     # ----- business ideas: pitch, verdict, build --------------------------
     def pitch_idea(self, retry: bool = False) -> None:
