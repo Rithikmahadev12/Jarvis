@@ -251,7 +251,7 @@ def test_coach_request_starts_the_coach_with_the_game():
     ctrl = routed()
     ctrl.submit("hey jarvis be my fortnite coach for this game")
     assert ("open_coach", "fortnite") in ctrl.overlays.calls
-    assert ("coach_start", "fortnite", 30) in ctrl.overlays.calls
+    assert ("coach_start", "fortnite", None) in ctrl.overlays.calls        # fast mode: no 30s timer, config decides fps
     assert ctrl.client.sent == []
 
 
