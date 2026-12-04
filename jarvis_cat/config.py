@@ -43,7 +43,10 @@ DEFAULTS: dict = {
         "hotkeys": True,           # global Ctrl+Alt+F1..F8 so you can count without leaving the game
     },
     "coach": {
-        "interval_seconds": 30,    # how often the coach looks at your screen (10 to 300)
+        "mode": "fast",            # "fast": ~2 fps on Jarvis's sandbox PC. "classic": one look per interval_seconds
+        "fps": 2,                  # fast mode: frames grabbed per second (0.5 to 4)
+        "tip_gap_seconds": 6,      # fast mode: minimum seconds between spoken callouts (3 to 120)
+        "interval_seconds": 30,    # classic mode: how often the coach looks at your screen (10 to 300)
         "speak": True,             # say callouts out loud; false keeps them on the COACH window only
     },
     "quips": True,
