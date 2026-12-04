@@ -1064,6 +1064,70 @@ async function ollamaText(messages, opts = {}) {
   return text;
 }
 
+
+// ═══════════════════════════════════════════════════════════════
+// FAST GAME COACH — sandbox Ollama served straight to the cat
+// ═══════════════════════════════════════════════════════════════
+// The normal ollamaVision() path above writes every frame into the
+// sandbox as a file and shells out to curl through the E2B command
+// API. That is fine for one-off screen reads and far too slow for a
+// coach. This serves the SAME sandbox Ollama on a public E2B port so
+// the cat can POST small JPEG frames to it directly (one hop, no
+// file write, no shell), with the model pinned in memory.
+//
+// Heads up: the E2B port URL is public and has no auth. The sandbox
+// holds no secrets (only Ollama and its models) and the URL embeds
+// the sandbox id, but treat it as a bearer link: only the authed
+// /api/cat/coach/session route hands it out.
+const COACH_PORT = 11434;
+const SANDBOX_COACH_MODEL = process.env.SANDBOX_COACH_MODEL || SANDBOX_OLLAMA_VISION_MODEL;
+
+async function ensureCoachEndpoint(model = SANDBOX_COACH_MODEL) {
+  if (!/^[A-Za-z0-9._:\-\/]{1,60}$/.test(model)) throw new Error("bad coach model name");
+  await ensureOllama(model);                       // install, serve, pull (first time only)
+
+  const bound = await desktopRunCommand(
+    `ss -ltn 2>/dev/null | grep -E '(0\\.0\\.0\\.0|\\*|\\[::\\]):${COACH_PORT}\\b' | head -1`,
+    { timeoutMs: 8000 }
+  );
+  if (!bound.stdout.trim()) {
+    // ensureOllama() starts `ollama serve` on 127.0.0.1 only. Restart it on 0.0.0.0 with the model kept
+    // resident (KEEP_ALIVE=-1) and one request at a time (a CPU box gains nothing from parallel frames).
+    // `pkill -x` matches the process NAME, so it cannot kill the shell that is running this command.
+    await desktopRunCommand(
+      `pkill -x ollama; sleep 1; ` +
+      `OLLAMA_HOST=0.0.0.0:${COACH_PORT} OLLAMA_KEEP_ALIVE=-1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ` +
+      `nohup ollama serve > /tmp/ollama-serve.log 2>&1 & disown; sleep 3; true`,
+      { timeoutMs: 20000 }
+    );
+    let up = false;
+    for (let i = 0; i < 8 && !up; i++) {
+      const r = await desktopRunCommand(`curl -s -m 2 http://127.0.0.1:${COACH_PORT}/api/tags`, { timeoutMs: 5000 });
+      up = !!(r.ok && r.stdout.trim());
+      if (!up) await new Promise(r2 => setTimeout(r2, 1500));
+    }
+    if (!up) throw new Error("Ollama didn't come back up on the sandbox after rebinding to 0.0.0.0.");
+  }
+
+  // Load the model into memory now and pin it, so the first real frame doesn't pay the load.
+  await desktopRunCommand(
+    `curl -s -m 150 http://127.0.0.1:${COACH_PORT}/api/generate -d '{"model":"${model}","prompt":"","stream":false,"keep_alive":-1}'`,
+    { timeoutMs: 160000 }
+  );
+
+  const desktop = await getDesktop();
+  return { url: `https://${desktop.getHost(COACH_PORT)}`, model };
+}
+
+// Heartbeat from the cat while it coaches. Direct frames never pass through getDesktop(), so without this the
+// idle timer above would reap the sandbox mid-match. Returns false if the sandbox is gone (cat re-asks for a session).
+async function touchDesktop() {
+  if (!isDesktopRunning()) return false;
+  const d = await getDesktop();                    // re-arms the idle timer
+  try { await d.setTimeout(DESKTOP_SANDBOX_LIFETIME_MS); } catch { /* older SDK: lifetime stays as created */ }
+  return true;
+}
+
 module.exports = {
   isConfigured,
   isRunning,
@@ -1105,6 +1169,9 @@ module.exports = {
   ollamaVision,
   ollamaChat,
   ollamaText,
+  ensureCoachEndpoint,
+  touchDesktop,
+  SANDBOX_COACH_MODEL,
   SANDBOX_OLLAMA_VISION_MODEL,
   SANDBOX_OLLAMA_TEXT_MODEL,
   // pre-warm
