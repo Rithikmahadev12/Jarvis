@@ -145,6 +145,37 @@ class JarvisClient:
         r.raise_for_status()
         return str(r.json().get("tip") or "")
 
+    # ----- fast coach: Jarvis's sandbox PC (Ollama), streamed to directly -----------------------------
+    def coach_session(self) -> dict:
+        """Ask the server to wake the sandbox's Ollama. {'ready': False} while booting, else {'ready': True, 'url', 'model'}."""
+        r = self.http.post(self.base + "/api/cat/coach/session", json={}, timeout=30)
+        if r.status_code >= 400:
+            try:
+                msg = r.json().get("error")
+            except ValueError:
+                msg = None
+            raise RuntimeError(msg or f"server answered {r.status_code}")
+        return r.json()
+
+    def coach_keepalive(self) -> bool:
+        """Heartbeat so the sandbox is not reaped as idle mid-match. False means it is gone and must be woken again."""
+        r = self.http.post(self.base + "/api/cat/coach/keepalive", json={}, timeout=20)
+        r.raise_for_status()
+        return bool(r.json().get("alive"))
+
+    @staticmethod
+    def coach_direct(url: str, model: str, prompt: str, jpeg_b64: str, timeout: float = 25.0) -> str:
+        """One small JPEG straight to the sandbox's Ollama. A fresh request (not self.http) so nothing meant for the
+        Jarvis server rides along to another host. Short answers only, model kept resident."""
+        body = {
+            "model": model, "stream": False, "keep_alive": -1,
+            "options": {"temperature": 0.2, "num_predict": 48, "num_ctx": 2048},
+            "messages": [{"role": "user", "content": prompt, "images": [jpeg_b64]}],
+        }
+        r = requests.post(url.rstrip("/") + "/api/chat", json=body, timeout=timeout)
+        r.raise_for_status()
+        return str((r.json().get("message") or {}).get("content") or "")
+
     def chat(self, message: str, screen: str = "") -> str:
         body = {
             "message": message,
