@@ -1,0 +1,46 @@
+name: Snowy Desktop - Build exe
+
+# Run this once by hand: GitHub -> Actions -> "Snowy Desktop - Build exe" -> Run workflow.
+# It compiles snowy-desktop/ on a Windows machine and publishes snowystarr.exe (plus its SHA-256)
+# to the release tagged snowy-latest. The cat downloads that exe the first time you turn the snow on.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5.0.1
+
+      - name: Configure
+        run: cmake -S snowy-desktop -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Hash
+        shell: pwsh
+        run: |
+          $exe = "build\Release\snowystarr.exe"
+          if (-not (Test-Path $exe)) { throw "snowystarr.exe was not built" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path "build\Release\snowystarr.exe.sha256" -Value $hash
+          Write-Host "sha256 $hash"
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view snowy-latest --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release delete snowy-latest --yes --cleanup-tag --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release create snowy-latest "build\Release\snowystarr.exe" "build\Release\snowystarr.exe.sha256" `
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "Snowy Desktop (built exe)" `
+            --notes "snowystarr.exe built from snowy-desktop/ by the Snowy Desktop - Build exe workflow."
