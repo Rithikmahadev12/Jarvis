@@ -1,10 +1,16 @@
 name: Website Revamp - Build Previews
 
-# Started by the cat/web app ("run website outreach") or by hand from the Actions tab.
+# Started three ways:
+#   1. on command  - "run website outreach" to the cat/web app
+#   2. on schedule - weekdays 14:00 UTC (about 9-10am US Eastern), ONLY when the repo variable
+#                    REVAMP_AUTO is set to "true" (Settings > Secrets and variables > Actions > Variables)
+#   3. by hand     - Actions tab > Run workflow
 # Finds businesses with weak websites, builds + deploys a preview for each, then WhatsApps you.
 # It sends NOTHING to any business. That only happens after you reply "yes <code>".
 
 on:
+  schedule:
+    - cron: "0 14 * * 1-5"
   workflow_dispatch:
     inputs:
       industry:
@@ -26,6 +32,8 @@ concurrency:
 
 jobs:
   revamp-build:
+    # Scheduled runs are off until you create the repo variable REVAMP_AUTO = true.
+    if: github.event_name != 'schedule' || vars.REVAMP_AUTO == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -45,6 +53,9 @@ jobs:
           REVAMP_INDUSTRY: ${{ github.event.inputs.industry }}
           REVAMP_CITY:     ${{ github.event.inputs.city }}
           REVAMP_COUNT:    ${{ github.event.inputs.count }}
+          REVAMP_TRIGGER:  ${{ github.event_name }}
+          REVAMP_AUTO_COUNT:  ${{ vars.REVAMP_AUTO_COUNT }}
+          REVAMP_MAX_WAITING: ${{ vars.REVAMP_MAX_WAITING }}
           # shared state + sender identity
           B2_ENDPOINT:   ${{ secrets.B2_ENDPOINT }}
           B2_BUCKET:     ${{ secrets.B2_BUCKET }}
