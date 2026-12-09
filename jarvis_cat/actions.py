@@ -132,11 +132,34 @@ def _search(q: str) -> Action:
     return Action("search", "https://www.google.com/search?q=" + quote_plus(q), q, f"Searching for {q}")
 
 
+_SNOW_RE = re.compile(
+    r"^(?:(?:turn|switch|put|set)\s+(?P<a>on|off)\s+(?:the\s+)?snow(?:ing)?"
+    r"|(?:turn|switch|put|set)\s+(?:the\s+)?snow(?:ing)?\s+(?P<b>on|off)"
+    r"|(?P<c>start|stop)\s+(?:the\s+)?snow(?:ing)?"
+    r"|snow\s+(?P<d>on|off)"
+    r"|(?P<e>let it snow)"
+    r"|(?:make it|can you make it)\s+(?P<f>snow))$", re.I)
+
+
+def _snow_intent(t: str) -> Optional[str]:
+    m = _SNOW_RE.match(t.strip())
+    if not m:
+        return None
+    word = m.group("a") or m.group("b") or m.group("c") or m.group("d")
+    if word is None:
+        return "on"
+    return "off" if word.lower() in ("off", "stop") else "on"
+
+
 def parse_action(text: str) -> Optional[Action]:
     """Turn a request into a local Action, or None if it should go to Jarvis."""
     t = _clean(text)
     if not t or len(t) > 160:
         return None
+
+    snow = _snow_intent(t)
+    if snow:
+        return Action("snow", snow, "snow", "Let it snow" if snow == "on" else "Turning the snow off")
 
     # --- images: "show me pictures of X", "X pictures", "find images of X"
     m = re.match(rf"^(?:show|find|get|pull up|bring up|look up|search(?: for)?|display|give)\s+(?:me\s+)?{_DET}"
@@ -249,6 +272,9 @@ def first_video_url(query: str, fetch: Optional[Callable[[str], str]] = None) ->
 def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
         resolver: Optional[Callable[[str], Optional[str]]] = None) -> tuple[bool, str]:
     """Do it. Returns (ok, sentence the cat can say)."""
+    if action.kind == "snow":
+        from . import snow
+        return snow.start() if action.target == "on" else snow.stop()
     if action.kind == "app":
         ok, msg = _launch_app(action.target)
         if not ok and action.target in SITES:          # no desktop app, so open the website instead
