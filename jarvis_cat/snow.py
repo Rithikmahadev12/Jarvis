@@ -2,8 +2,9 @@
 
 The program itself is built by the "Snowy Desktop - Build exe" GitHub Action from snowy-desktop/ and
 published as a release called snowy-latest. The first time the snow is turned on, this module downloads
-that exe (checked against its SHA-256) into %LOCALAPPDATA%\\jarvis-cat\\snowy and starts it. Later runs start
-the saved copy at once. To fetch a newer build, delete that folder.
+that exe (checked against its SHA-256) into %LOCALAPPDATA%\\jarvis-cat\\snowy and starts it. Each later start
+checks the published checksum and fetches a newer build by itself if you re-ran the workflow; offline, it
+just starts the saved copy.
 
 The repo defaults to Rithikmahadev12/Jarvis. Change it in ~/.jarvis-cat.json with
 "snow": {"repo": "owner/name"}.
@@ -121,6 +122,21 @@ def download(fetch=_fetch, target: Optional[Path] = None) -> Optional[str]:
     return None
 
 
+def _file_hash(path: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def published_hash(fetch=_fetch) -> Optional[str]:
+    try:
+        value = fetch(release_url(EXE_NAME + ".sha256")).decode("ascii", "replace").strip().lower()
+    except (urllib.error.URLError, OSError, TimeoutError):
+        return None
+    return value if re.fullmatch(r"[0-9a-f]{64}", value) else None
+
+
 def _launch(exe: Path) -> tuple[bool, str]:
     global _proc
     if is_running():
@@ -140,10 +156,16 @@ def _launch(exe: Path) -> tuple[bool, str]:
     return True, "Let it snow"
 
 
-def _download_then_launch() -> None:
+def _download_then_launch(refresh: bool = False) -> None:
     global _downloading, _last_error
     try:
-        error = download()
+        error: Optional[str] = None
+        if refresh:
+            published = published_hash()
+            if published and published != _file_hash(exe_path()):
+                download()  # a failed refresh keeps the copy we have
+        else:
+            error = download()
         with _lock:
             _last_error = error
             cancelled = _cancel
@@ -160,15 +182,15 @@ def start() -> tuple[bool, str]:
         return False, "Snowy Desktop only runs on Windows"
     if is_running():
         return True, "The snow is already falling"
-    exe = exe_path()
-    if exe.is_file():
-        return _launch(exe)
+    have_exe = exe_path().is_file()
     with _lock:
         if _downloading:
             return True, "Still getting the snow, it starts by itself when it's done"
         previous, _last_error = _last_error, None
         _downloading, _cancel = True, False
-    threading.Thread(target=_download_then_launch, daemon=True, name="snow-download").start()
+    threading.Thread(target=_download_then_launch, args=(have_exe,), daemon=True, name="snow-download").start()
+    if have_exe:
+        return True, "Let it snow"
     if previous:
         return True, f"Last try failed, {previous}. Trying again"
     return True, "Getting the snow for the first time, it starts by itself in a moment"

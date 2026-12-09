@@ -149,6 +149,7 @@ private:
     POINT lastCursor_{};
     double lastCursorTime_ = 0.0;
     float cursorVx_ = 0.0f, cursorVy_ = 0.0f;
+    double nextLedgeProbe_ = 0.0;  // when to look again for the windows whose tops collect snow
     double nextCoverProbe_ = 0.0;  // when to look again for windows over the trees and snowmen
     double lastCoverProbe_ = -1.0;
     std::atomic<bool> coverSoon_{false};  // ProbeCoverSoon

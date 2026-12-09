@@ -46,6 +46,7 @@ add_executable(snowystarr WIN32
     src/SettingsWindow.h
     src/Scenery.cpp
     src/Scenery.h
+    src/Snowballs.h
     src/SceneryArt.cpp
     src/SceneryParts.h
     res/resource.h

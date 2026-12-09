@@ -9,9 +9,11 @@
 #include "Lights.h"
 #include "Settings.h"
 #include "Scenery.h"
+#include "Snowballs.h"
 
 #include <d2d1_3.h>
 #include <functional>
+#include <memory>
 
 // Simulation parameters derived from Settings (resolution independent).
 struct SimParams {
@@ -64,6 +66,13 @@ struct CursorState {
     bool valid = false;
     float x = 0, y = 0;    // scene-local px
     float vx = 0, vy = 0;  // px/s
+    bool grab = false;     // Ctrl held: scoop and carry snowballs instead of plowing
+};
+
+// The top edge of an ordinary window, in scene-local px: snow settles on it.
+struct LedgeWindow {
+    uint64_t id = 0;  // the window, stable while it exists
+    float left = 0, top = 0, right = 0;
 };
 
 // Wind shared by every monitor: a deterministic function of time so that
@@ -92,6 +101,10 @@ public:
     void ReleaseDeviceResources();
 
     void ClearDrift(bool animated);
+
+    // The windows whose top edges collect snow (empty: none). Call every so often; windows that went away
+    // lose their snow, and ones that moved or resized keep it.
+    void SetLedges(const std::vector<LedgeWindow>& windows);
 
     // Speeds up accumulation (used by the small settings preview).
     void SetDriftBoost(float boost) { driftBoost_ = boost; }
@@ -149,6 +162,8 @@ private:
     void UpdateParticles(float dt);
     void UpdatePlow(float dt, const CursorState& cursor);
     void UpdateGlints(float dt);
+    void UpdateLedges(float dt);
+    void UpdateBalls(float dt, const CursorState& cursor);
     void ResizePopulation();
     int TargetCount() const;
     D2D1_COLOR_F Tint(const Flake& f) const;
@@ -169,6 +184,20 @@ private:
     void FlushSprites(ID2D1DeviceContext* dc);
     void DrawDrift(ID2D1DeviceContext* dc);
 
+    struct Ledge {
+        uint64_t id = 0;
+        float left = 0, top = 0;                // where it is drawn (follows the target smoothly)
+        float targetLeft = 0, targetTop = 0;
+        Drift drift;
+        ComPtr<ID2D1Bitmap1> bitmap;
+        bool uploadAll = true;
+    };
+    DriftParams LedgeParams() const;
+    void ConfigureLedge(Ledge& ledge, int widthPx);
+    Ledge* FindLedge(uint64_t id);
+    void LandOnLedge(Flake& f, Ledge& ledge, float localX);
+    void DrawLedge(ID2D1DeviceContext* dc, Ledge& ledge);
+
     SceneGeometry geo_;
     SimParams params_;
     std::vector<Flake> flakes_;
@@ -176,6 +205,8 @@ private:
     std::vector<Glint> glints_;
     std::vector<FlakeKind> kinds_;  // enabled kinds
     Drift drift_;
+    std::vector<std::unique_ptr<Ledge>> ledges_;  // window tops with snow on them
+    Snowballs balls_;
     Scenery scenery_;
     Lights lights_;
     std::vector<SnowClump> clumps_;      // snow off the trees and snowmen this frame, becoming powder
