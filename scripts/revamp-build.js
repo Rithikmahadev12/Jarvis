@@ -1,92 +1,127 @@
-name: Website Revamp - Build Previews
+"use strict";
+// ═══════════════════════════════════════════════════════════════
+// J.A.R.V.I.S — revamp-build (GitHub Action job)
+//
+// industry + city → find businesses with weak sites → build a preview
+// site for each → deploy to Vercel → check it opens with no login →
+// save the job as "awaiting_approval" → WhatsApp you the link.
+// NOTHING is sent to any business here. That only happens after you
+// reply "yes <code>" (see scripts/revamp-send.js).
+// ═══════════════════════════════════════════════════════════════
 
-# Started three ways:
-#   1. on command  - "run website outreach" to the cat/web app
-#   2. on schedule - weekdays 14:00 UTC (about 9-10am US Eastern), ONLY when the repo variable
-#                    REVAMP_AUTO is set to "true" (Settings > Secrets and variables > Actions > Variables)
-#   3. by hand     - Actions tab > Run workflow
-# Finds businesses with weak websites, builds + deploys a preview for each, then WhatsApps you.
-# It sends NOTHING to any business. That only happens after you reply "yes <code>".
+const Persistence = require("../persistence");
+const Config = require("../revamp-config");
+const Store  = require("../revamp-store");
+const Scout  = require("../revamp-scout");
+const Site   = require("../revamp-site");
+const Vercel = require("../revamp-vercel");
+const { notifyOwner } = require("../revamp-notify");
 
-on:
-  schedule:
-    - cron: "0 14 * * 1-5"
-  workflow_dispatch:
-    inputs:
-      industry:
-        description: "Business type (blank = REVAMP_DEFAULT_INDUSTRY)"
-        required: false
-        default: ""
-      city:
-        description: "City to search (blank = REVAMP_DEFAULT_CITY)"
-        required: false
-        default: ""
-      count:
-        description: "How many previews to build (blank = REVAMP_BATCH_SIZE)"
-        required: false
-        default: ""
+const log = (m) => console.log(`[REVAMP-BUILD] ${m}`);
 
-concurrency:
-  group: revamp-build
-  cancel-in-progress: false
+function knownFn() {
+  try {
+    const O = require("../outreach-agent");
+    if (typeof O.isKnown === "function") return (b) => O.isKnown(b);
+  } catch (e) { log(`outreach-agent not loadable (${e.message}) — skipping its contacted/opt-out check.`); }
+  return () => false;
+}
 
-jobs:
-  revamp-build:
-    # Scheduled runs are off until you create the repo variable REVAMP_AUTO = true.
-    if: github.event_name != 'schedule' || vars.REVAMP_AUTO == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+async function main() {
+  await Persistence.pullAll();
+  const c = Config.cfg();
+  const industry = Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
+  const city = Config.str("REVAMP_CITY", c.defaultCity);
+  const scheduled = Config.str("REVAMP_TRIGGER") === "schedule";
+  // Scheduled runs build a small batch (REVAMP_AUTO_COUNT, default 3); commands use the normal batch size.
+  const count = Math.min(Config.num("REVAMP_COUNT", scheduled ? Config.num("REVAMP_AUTO_COUNT", 3) : c.batchSize), c.maxPerRun);
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
+  if (scheduled) {
+    // Don't pile up previews you haven't answered yet (default: stop at 5 waiting). No WhatsApp spam, just a log line.
+    const maxWaiting = Math.max(1, Config.num("REVAMP_MAX_WAITING", 5));
+    const waiting = (await Store.listJobs({ status: "awaiting_approval" })).length;
+    if (waiting >= maxWaiting) {
+      log(`Scheduled run skipped: ${waiting} preview(s) already waiting for your OK (limit ${maxWaiting}).`);
+      return;
+    }
+  }
 
-      - name: Install dependencies
-        run: npm install --omit=dev
+  if (!city) {
+    await notifyOwner("Website revamp couldn't start: no city given. Say which city to search, or set REVAMP_DEFAULT_CITY.");
+    throw new Error("No city.");
+  }
+  const sender = await Config.resolveSender();
+  if (!sender.email && !sender.phone) {
+    await notifyOwner("Website revamp stopped: Jarvis has no email inbox or phone number to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.");
+    throw new Error("No reply channel.");
+  }
 
-      - name: Build previews
-        env:
-          REVAMP_INDUSTRY: ${{ github.event.inputs.industry }}
-          REVAMP_CITY:     ${{ github.event.inputs.city }}
-          REVAMP_COUNT:    ${{ github.event.inputs.count }}
-          REVAMP_TRIGGER:  ${{ github.event_name }}
-          REVAMP_AUTO_COUNT:  ${{ vars.REVAMP_AUTO_COUNT }}
-          REVAMP_MAX_WAITING: ${{ vars.REVAMP_MAX_WAITING }}
-          # shared state + sender identity
-          B2_ENDPOINT:   ${{ secrets.B2_ENDPOINT }}
-          B2_BUCKET:     ${{ secrets.B2_BUCKET }}
-          B2_KEY_ID:     ${{ secrets.B2_KEY_ID }}
-          B2_APP_KEY:    ${{ secrets.B2_APP_KEY }}
-          AGENTMAIL_API_KEY: ${{ secrets.AGENTMAIL_API_KEY }}
-          AGENTMAIL_DOMAIN:  ${{ secrets.AGENTMAIL_DOMAIN }}
-          WHATSAPP_OWNER_API_KEY: ${{ secrets.WHATSAPP_OWNER_API_KEY }}
-          WHATSAPP_USER_ID:       ${{ secrets.WHATSAPP_USER_ID }}
-          # scouting + hosting
-          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          VERCEL_TOKEN:      ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_TEAM_ID:    ${{ secrets.VERCEL_TEAM_ID }}
-          VERCEL_TOKEN2:     ${{ secrets.VERCEL_TOKEN2 }}
-          VERCEL_TEAM_ID2:   ${{ secrets.VERCEL_TEAM_ID2 }}
-          VERCEL_TOKEN3:     ${{ secrets.VERCEL_TOKEN3 }}
-          VERCEL_TEAM_ID3:   ${{ secrets.VERCEL_TEAM_ID3 }}
-          VERCEL_TOKEN4:     ${{ secrets.VERCEL_TOKEN4 }}
-          VERCEL_TEAM_ID4:   ${{ secrets.VERCEL_TEAM_ID4 }}
-          VERCEL_TOKEN5:     ${{ secrets.VERCEL_TOKEN5 }}
-          VERCEL_TEAM_ID5:   ${{ secrets.VERCEL_TEAM_ID5 }}
-          # optional settings (leave the secret unset to use the default)
-          SENDER_NAME:                ${{ secrets.SENDER_NAME }}
-          REVAMP_SENDER_EMAIL:        ${{ secrets.REVAMP_SENDER_EMAIL }}
-          REVAMP_CONTACT_PHONE:       ${{ secrets.REVAMP_CONTACT_PHONE }}
-          REVAMP_DEFAULT_INDUSTRY:    ${{ secrets.REVAMP_DEFAULT_INDUSTRY }}
-          REVAMP_DEFAULT_CITY:        ${{ secrets.REVAMP_DEFAULT_CITY }}
-          REVAMP_BATCH_SIZE:          ${{ secrets.REVAMP_BATCH_SIZE }}
-          REVAMP_MAX_PER_RUN:         ${{ secrets.REVAMP_MAX_PER_RUN }}
-          REVAMP_TEMPLATE:            ${{ secrets.REVAMP_TEMPLATE }}
-          REVAMP_PRICE_HOSTED_USD:    ${{ secrets.REVAMP_PRICE_HOSTED_USD }}
-          REVAMP_PRICE_TRANSFER_USD:  ${{ secrets.REVAMP_PRICE_TRANSFER_USD }}
-          REVAMP_VERCEL_MAX_PROJECTS: ${{ secrets.REVAMP_VERCEL_MAX_PROJECTS }}
-        run: node scripts/revamp-build.js
+  log(`Searching "${industry}" in "${city}" for up to ${count} prospect(s)…`);
+  const { prospects, scanned, skipped } = await Scout.findProspects({ industry, city, limit: count, known: knownFn(), log });
+  log(`Scanned ${scanned} site(s); ${prospects.length} qualified, ${skipped.length} skipped.`);
+
+  let current = await Vercel.pickAccount();
+  const max = c.vercelMaxProjects;
+  const built = [];
+  for (const p of prospects) {
+    if (current.error) {
+      await notifyOwner(current.error === "all_full"
+        ? `Website revamp paused: every Vercel account is full. Add another token as ${Config.nextVercelEnvName()} (vercel.com → Account Settings → Tokens) in Render and the GitHub secrets, then run it again.`
+        : "Website revamp stopped: no VERCEL_TOKEN is set.");
+      break;
+    }
+    const b = p.business;
+    const acct = current.account;           // pinned: `current` may roll to the next account below
+    try {
+      const made = Site.createSite({ ...b, template: c.template });
+      const dep = await Vercel.deploySite(acct, made.siteDir, b.name);
+      if (!dep.ok) { log(`${b.name}: deploy failed — ${dep.error}`); continue; }
+      const ver = await Vercel.verifyPublic(dep.url);
+      if (!ver.ok) {
+        log(`${b.name}: preview not publicly viewable (${ver.error}) — deleting it.`);
+        await Vercel.deleteProject(acct, dep.projectId || dep.projectName);
+        continue;
+      }
+      current.count += 1;
+      const warn = await Vercel.capacityMessage(acct, current.count);
+      if (warn) await notifyOwner(warn);
+      if (current.count >= max) current = await Vercel.pickAccount();
+
+      const msg = Config.buildMessage({ businessName: b.name, previewUrl: dep.url, sender });
+      const id = await Store.newJobId();
+      const manual = !b.contact_url;
+      const job = {
+        id, status: "awaiting_approval", template: c.template, business: b, previewUrl: dep.url,
+        vercel: { accountIndex: acct.index, projectId: dep.projectId, projectName: dep.projectName },
+        message: msg, findings: p.findings, weakness: p.weakness, form: p.form, manual,
+        industry, city, createdAt: new Date().toISOString(), notifiedAt: new Date().toISOString(),
+      };
+      await Store.putJob(job);
+      built.push(job);
+      log(`${b.name}: preview ${dep.url} (job ${id}${manual ? ", no contact form" : ""})`);
+
+      await notifyOwner(
+        `Preview ready: ${b.name}${b.city ? ` (${b.city})` : ""}\n${dep.url}\n\n` +
+        (manual ? "I couldn't find a usable contact form, so if you approve I'll send you their details to contact yourself.\n\n"
+                : "") +
+        `Reply "yes ${id}" to send them the message, or "no ${id}" to skip.`
+      );
+    } catch (e) {
+      log(`${b.name}: failed — ${e.message}`);
+    }
+  }
+
+  await Persistence.flush();
+  if (scheduled && !built.length) { log("Scheduled run found nothing new to pitch."); return; }
+  await notifyOwner(
+    built.length
+      ? `Revamp run done: ${built.length} preview(s) waiting for your OK (${industry}, ${city}). Scanned ${scanned} sites.`
+      : `Revamp run done: nothing new to pitch in ${city} this time (scanned ${scanned} sites).`
+  );
+}
+
+main().catch(async (e) => {
+  console.error("[REVAMP-BUILD] Fatal:", e.message);
+  await notifyOwner(`Website revamp build failed: ${String(e.message).slice(0, 300)}`);
+  process.exit(1);
+});
