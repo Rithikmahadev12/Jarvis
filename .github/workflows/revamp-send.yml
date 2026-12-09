@@ -1,0 +1,58 @@
+name: Website Revamp - Send Approved
+
+# Started automatically when you reply "yes <code>" on WhatsApp (or by hand).
+# Fills each APPROVED business's own contact form once, headless, then WhatsApps you the result.
+# Anything it can't do safely (CAPTCHA, unknown required field...) comes back to you as a manual job.
+
+on:
+  workflow_dispatch: {}
+
+# One run at a time, and never cancel one that's mid-submit.
+concurrency:
+  group: revamp-send
+  cancel-in-progress: false
+
+jobs:
+  revamp-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --omit=dev
+
+      - name: Install Playwright + Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Send approved outreach
+        env:
+          B2_ENDPOINT:   ${{ secrets.B2_ENDPOINT }}
+          B2_BUCKET:     ${{ secrets.B2_BUCKET }}
+          B2_KEY_ID:     ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY:    ${{ secrets.B2_APP_KEY }}
+          AGENTMAIL_API_KEY: ${{ secrets.AGENTMAIL_API_KEY }}
+          AGENTMAIL_DOMAIN:  ${{ secrets.AGENTMAIL_DOMAIN }}
+          WHATSAPP_OWNER_API_KEY: ${{ secrets.WHATSAPP_OWNER_API_KEY }}
+          WHATSAPP_USER_ID:       ${{ secrets.WHATSAPP_USER_ID }}
+          SENDER_NAME:           ${{ secrets.SENDER_NAME }}
+          REVAMP_SENDER_EMAIL:   ${{ secrets.REVAMP_SENDER_EMAIL }}
+          REVAMP_CONTACT_PHONE:  ${{ secrets.REVAMP_CONTACT_PHONE }}
+        run: node scripts/revamp-send.js
+
+      - name: Save form screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: revamp-form-screenshots
+          path: artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

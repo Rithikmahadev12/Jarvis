@@ -437,4 +437,8 @@ module.exports = {
   queueLead,
   listQueue,
   runQueuedOutreach,
+  // used by the website-revamp feature (revamp-scout / scripts/revamp-send.js)
+  isKnown,
+  isOptedOut,
+  markContacted,
 };

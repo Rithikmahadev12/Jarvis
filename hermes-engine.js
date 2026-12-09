@@ -1702,6 +1702,76 @@ const TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "run_website_revamp",
+      description: "Start the website-revamp outreach run: Jarvis searches a city for businesses (default electricians) whose websites look dated, builds a free preview site for each, and WhatsApps the owner each preview to approve BEFORE anything is sent to the business. Use for 'run website outreach', 'find electricians in Austin and build them new sites', 'start the revamp'. This runs in the background as a GitHub Action. NOT for building a site for the user's own business (that is build_website).",
+      parameters: {
+        type: "object",
+        properties: {
+          industry: { type: "string", description: "Business type to search, e.g. 'electrician'. Omit to use the configured default." },
+          city:     { type: "string", description: "City/area to search, e.g. 'Austin, TX'. Omit to use the configured default city." },
+          count:    { type: "number", description: "How many previews to build. Omit for the configured batch size." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "approve_revamp_outreach",
+      description: "Answer a pending website-revamp approval — 'yes send it', 'approve the Bright Electric one', 'skip that one', 'send all of them'. 'yes' sends the approved message to that business through their contact form; 'no' skips it and takes the preview down. Use only when previews are waiting for approval.",
+      parameters: {
+        type: "object",
+        properties: {
+          decision: { type: "string", enum: ["yes", "no"], description: "yes = send it, no = skip it." },
+          business: { type: "string", description: "Business name or the 4-character code from the WhatsApp message, or 'all'. Leave empty if only one is waiting." },
+        },
+        required: ["decision"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "revamp_status",
+      description: "Report where the website-revamp outreach stands — how many previews are waiting for approval, how many were sent, how many need manual follow-up. Use for 'how is the website outreach going', 'what's waiting for approval'.",
+      parameters: { type: "object", properties: {}, required: [] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "send_revamp_payment_link",
+      description: "Create the Solana Pay (USDC) payment link for a business that said yes to their revamped website — 'send Bright Electric their payment link', 'make a payment link for the electrician site'. Two one-time tiers: 'hosted' (Jarvis keeps hosting it, default) or 'transfer' (site moved to the customer's own Vercel account, cheaper). Set email_it true only if the user asked to email the link to the business.",
+      parameters: {
+        type: "object",
+        properties: {
+          business_name: { type: "string", description: "The business's name." },
+          tier:          { type: "string", enum: ["hosted", "transfer"], description: "hosted (default) or transfer." },
+          email_it:      { type: "boolean", description: "True to email the link to the business (only if they have an email on file and the user asked)." },
+        },
+        required: ["business_name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "deliver_revamp_site",
+      description: "After a business has paid, deliver their website — checks the Solana payment on-chain, then emails either the live link (hosted tier) or a zip with publish instructions (transfer tier). Use for 'deliver Bright Electric's site', 'they paid, send it'. Set force true only if the user says they confirmed the payment themselves.",
+      parameters: {
+        type: "object",
+        properties: {
+          business_name: { type: "string", description: "The business's name." },
+          force:         { type: "boolean", description: "True to deliver without an on-chain payment match (user confirmed it manually)." },
+        },
+        required: ["business_name"],
+      },
+    },
+  },
 ];
 
 // ── TOOL-CALLING CHAT ──────────────────────────────────────────
