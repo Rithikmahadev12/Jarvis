@@ -1,19 +1,23 @@
 """Game coach. "Hey Jarvis, be my Fortnite coach for this game."
 
-How it works now, in plain terms:
-  * You ask for it, and a COACH window with a live dot and an X stays up the whole time. Close it, or say
-    "stop coaching", and capture stops at once.
-  * The capture engine (capture.py) watches the game window locally at the best frame rate this PC can hold.
-    Nothing leaves your computer while it is only watching.
-  * A frame is sent to your Jarvis server only when something is worth asking about:
-      - you ask ("coach, where should I land?", or the Ask button),
-      - the scene changed sharply and then settled (a death screen, a new area, a match starting),
-      - a cue you taught Jarvis asks for coaching,
-      - a check-in while the action is live (default every 20 s, skipped while the picture is still).
-    A minimum gap and a per-minute cap keep it from chattering or burning your vision quota.
-  * One request at a time. The model replies PASS when there is nothing worth saying. Repeats are dropped.
+How it works, in plain terms:
+  * You ask for it. Nothing is sampled until you do, and a visible COACH window with a live dot and an X
+    stays on screen the whole time. Close it, or say "stop coaching", and sampling stops at once.
+  * Every `interval` seconds (default 30, never under 10) the cat grabs ONE frame of the screen under your
+    mouse, shrinks it, and sends it to your Jarvis server's /api/cat/coach. The server asks a vision model for
+    at most one short callout and replies "PASS" when there is nothing worth saying.
+  * One request at a time. A slow reply never stacks up more. Repeats are dropped.
+  * Say "coach, where should I land?" to ask a question right now.
 
-The pure parts (parse_coach_command, clean_tip, is_repeat, TriggerPlanner) have no Qt and are covered by tests.
+FAST MODE (FastCoach, the default): same rules, same visible window, but it watches at about 2 frames a second.
+  * The cat grabs a small JPEG every 500 ms and compares a 32x18 grayscale thumbnail to the last frame it sent.
+    Nothing changed on screen (menu, loading, spectating) means nothing is sent.
+  * Frames go straight to Ollama running on Jarvis's sandbox PC. One request at a time, and the NEWEST frame always
+    wins: while the model is busy, older frames are simply replaced. A reply to a frame older than MAX_AGE is dropped.
+  * Callouts are spaced at least TIP_GAP seconds apart so the coach talks about what matters instead of everything.
+  * If the sandbox can't be reached it falls back to the slow server path (one look per SERVER_GAP seconds).
+
+The pure parts (parse_coach_command, clean_tip, is_repeat, frame_delta, fast_prompt) have no Qt and are covered by tests.
 """
 
 from __future__ import annotations
@@ -21,14 +25,13 @@ from __future__ import annotations
 import re
 import threading
 import time
-from collections import deque
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from .widgetspec import _strip_lead
 
-DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 20, 8, 300      # the check-in heartbeat, in seconds
+DEFAULT_INTERVAL, MIN_INTERVAL, MAX_INTERVAL = 30, 10, 300
 MAX_TIP_CHARS = 240
 FAIL_LIMIT = 3
 
@@ -117,165 +120,75 @@ def is_repeat(tip: str, recent: list) -> bool:
     return False
 
 
-def activity_word(avg_delta: float) -> str:
-    return "calm" if avg_delta < 0.01 else "busy" if avg_delta > 0.05 else "moderate"
-
-
-class TriggerPlanner:
-    """Decides, frame by frame, whether this is a moment worth sending to the coach brain. Pure: you hand it
-    the time and the frame's thumbnail change, it hands back a reason or None. No clocks of its own."""
-
-    def __init__(self, heartbeat_s: float = DEFAULT_INTERVAL, min_gap_s: float = 6.0, max_per_min: int = 6,
-                 scene_jump: float = 0.20, settle_s: float = 0.7, quiet_delta: float = 0.006) -> None:
-        self.heartbeat_s, self.min_gap_s, self.max_per_min = heartbeat_s, min_gap_s, max_per_min
-        self.scene_jump, self.settle_s, self.quiet_delta = scene_jump, settle_s, quiet_delta
-        self._thumbs: deque = deque()            # (ts, thumb) over the last ~3 s
-        self._recent_deltas: deque = deque()     # (ts, delta) over the last 5 s
-        self._cut_at: Optional[float] = None
-        self._sent: deque = deque()              # send times, last 60 s
-        self.last_sent = -1e9
-
-    def reset(self, now: float) -> None:
-        self._thumbs.clear()
-        self._recent_deltas.clear()
-        self._cut_at = None
-        self._sent.clear()
-        self.last_sent = now                     # first check-in happens one heartbeat after starting
-
-    def allowed(self, now: float, forced: bool = False) -> bool:
-        while self._sent and now - self._sent[0] > 60:
-            self._sent.popleft()
-        if forced:
-            return len(self._sent) < self.max_per_min * 2
-        return len(self._sent) < self.max_per_min and now - self.last_sent >= self.min_gap_s
-
-    def note_sent(self, now: float) -> None:
-        self.last_sent = now
-        self._sent.append(now)
-        self._cut_at = None
-        self._thumbs.clear()                     # the next cut is measured against the scene we just reported on
-
-    def avg_delta(self) -> float:
-        ds = [d for _, d in self._recent_deltas]
-        return sum(ds) / len(ds) if ds else 0.0
-
-    def feed(self, now: float, thumb, delta: float) -> Optional[str]:
-        from .capture import thumb_delta
-        self._recent_deltas.append((now, delta))
-        while self._recent_deltas and now - self._recent_deltas[0][0] > 5:
-            self._recent_deltas.popleft()
-        self._thumbs.append((now, thumb))
-        while self._thumbs and now - self._thumbs[0][0] > 3:
-            self._thumbs.popleft()
-        old = next(((t, th) for t, th in self._thumbs if now - t >= 1.5), None)
-        if old is not None and thumb_delta(thumb, old[1]) >= self.scene_jump:
-            self._cut_at = self._cut_at or now
-        if self._cut_at is not None:
-            if now - self._cut_at > 8:                              # never settled: it is just a busy scene
-                self._cut_at = None
-            elif delta < self.quiet_delta and now - self._cut_at >= self.settle_s and self.allowed(now):
-                return "the scene changed sharply and settled"
-        if now - self.last_sent >= self.heartbeat_s and self.allowed(now):
-            if self.avg_delta() > self.quiet_delta:                 # skip the check-in while nothing is moving
-                return "routine check-in while the action is live"
-        return None
-
-
 class Coach(QObject):
-    """Owns the triggers and the one in-flight request. Frames come from the capture engine's thread; the
-    PNG encode and the server call run on a worker so capture never waits on the network."""
+    """Owns the sampling loop. Frames are grabbed on the UI thread (Qt requires it), sent from a worker."""
 
     tip = Signal(str, str)        # (text, kind) kind: 'tip' | 'answer' | 'status'
     ended = Signal(str)           # why: 'user' | 'errors'
     _give_up = Signal()           # worker thread -> UI thread: too many failures in a row
 
-    def __init__(self, ask_server: Callable[..., str], engine, cfg: Optional[dict] = None) -> None:
-        """ask_server(png_b64, game, question, recent, trigger, activity) -> text.   engine: a CaptureEngine."""
+    def __init__(self, ask_server: Callable[..., str], grab: Callable[[], str]) -> None:
+        """ask_server(png_b64, game, question, recent) -> text.   grab() -> png_b64 ('' on failure)."""
         super().__init__()
-        c = cfg or {}
-        self._ask_server, self.engine = ask_server, engine
+        self._ask_server, self._grab = ask_server, grab
         self.active, self.paused, self.busy = False, False, False
-        self.game, self.interval = "", clamp_interval(c.get("heartbeat_seconds", DEFAULT_INTERVAL))
-        self._cfg = c
-        self.planner = TriggerPlanner(self.interval, float(c.get("min_gap_seconds", 6)), int(c.get("max_per_minute", 6)))
+        self.game, self.interval = "", DEFAULT_INTERVAL
         self.recent: list = []
+        self.question = ""
         self.fails = 0
         self._gen = 0                     # bumps on stop so a late reply from an old session is ignored
-        self._queued: Optional[tuple] = None
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
         self._give_up.connect(lambda: self.stop("errors"))
 
-    # ----- lifecycle
     def start(self, game: str = "", interval: Optional[int] = None) -> None:
         self.game = game
-        self.interval = clamp_interval(interval) if interval else clamp_interval(self._cfg.get("heartbeat_seconds", DEFAULT_INTERVAL))
-        self.planner = TriggerPlanner(self.interval, float(self._cfg.get("min_gap_seconds", 6)),
-                                      int(self._cfg.get("max_per_minute", 6)))
-        self.planner.reset(time.monotonic())
+        self.interval = clamp_interval(interval) if interval else DEFAULT_INTERVAL
         self.recent.clear()
-        self.active, self.paused, self.busy, self.fails, self._queued = True, False, False, 0, None
+        self.active, self.paused, self.busy, self.fails = True, False, False, 0
         self._gen += 1
-        self.engine.subscribe(self._on_frame)
-        self.engine.hold("coach")
+        self._timer.start(self.interval * 1000)
+        QTimer.singleShot(2500, self._tick)          # first look shortly after the window appears
 
     def stop(self, why: str = "user") -> None:
         if not self.active:
             return
         self.active, self.busy = False, False
         self._gen += 1
-        self.engine.unsubscribe(self._on_frame)
-        self.engine.release("coach")
+        self._timer.stop()
         self.ended.emit(why)
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
 
-    # ----- triggers
-    def ask(self, question: str, trigger: str = "you asked") -> None:
-        """Ask right now. Waits for the first frame if capture is still spinning up."""
-        self._dispatch(trigger, question, forced=True)
+    def ask(self, question: str) -> None:
+        self.question = question
+        self._tick(force=True)
 
-    def cue_ask(self, question: str, label: str) -> None:
-        if self.active and not self.paused:
-            self._dispatch(f"a cue you taught me fired: {label}", question, forced=False)
-
-    def _on_frame(self, frame) -> None:                       # capture thread
-        if not self.active or self.paused:
+    def _tick(self, force: bool = False) -> None:
+        if not self.active or self.busy or (self.paused and not force):
             return
-        reason = self.planner.feed(frame.ts, frame.thumb, frame.delta)       # always fed, so a cut during a reply is not missed
-        if reason and not self.busy:
-            self._dispatch(reason, "", forced=False)
-
-    def _dispatch(self, trigger: str, question: str, forced: bool) -> None:
-        now = time.monotonic()
-        if not self.active or self.busy or (self.paused and not forced):
-            return
-        if not self.planner.allowed(now, forced=forced):
+        png = self._grab()
+        if not png:
             return
         self.busy = True
-        self.planner.note_sent(now)
-        activity = activity_word(self.planner.avg_delta())
-        threading.Thread(target=self._work, args=(self._gen, trigger, question, activity), daemon=True).start()
+        question, self.question = self.question, ""
+        gen = self._gen
+        threading.Thread(target=self._work, args=(gen, png, question), daemon=True).start()
 
-    # ----- the request
-    def _work(self, gen: int, trigger: str, question: str, activity: str) -> None:
-        err = None
-        raw = ""
+    def _work(self, gen: int, png: str, question: str) -> None:
         try:
-            from .capture import to_png_b64
-            frame = self.engine.latest() or self.engine.wait_for_frame(2.0)
-            png = to_png_b64(frame.bgr) if frame is not None else ""
-            if not png:
-                raise RuntimeError("no frame captured" + (f" ({self.engine.stats['error']})" if self.engine.stats.get("error") else ""))
-            raw = self._ask_server(png, self.game, question, list(self.recent[-4:]), trigger, activity)
-        except Exception as exc:                      # network, 404 on an old server, vision quota, no capture
-            err = exc
+            raw = self._ask_server(png, self.game, question, list(self.recent[-4:]))
+            err = None
+        except Exception as exc:                      # network, 404 on an old server, vision quota
+            raw, err = "", exc
         if gen != self._gen:
             return
         self.busy = False
         if err is not None:
             self.fails += 1
             if self.fails >= FAIL_LIMIT:
-                self.tip.emit(f"Couldn't reach the coach brain ({type(err).__name__}: {err}). Stopping.", "status")
+                self.tip.emit(f"Couldn't reach the coach brain ({type(err).__name__}). Stopping.", "status")
                 self._give_up.emit()
             return
         self.fails = 0
@@ -285,3 +198,246 @@ class Coach(QObject):
         elif text and not is_repeat(text, self.recent):
             self.recent.append(text)
             self.tip.emit(text, "tip")
+
+
+# ------------------------------------------------------------------------------------------- fast mode
+DEFAULT_FPS, MIN_FPS, MAX_FPS = 2.0, 0.5, 4.0
+FRAME_WIDTH, ASK_WIDTH = 448, 768     # px wide: watching frames stay tiny, an explicit question gets a closer look
+DIFF_MIN = 3.0                        # mean absolute change (0..255) on the thumbnail that counts as "something moved"
+IDLE_REFRESH = 10.0                   # look again after this many seconds even if nothing moved
+MAX_AGE = 8.0                         # drop a reply to a frame older than this: the moment has passed
+TIP_GAP, MIN_TIP_GAP, MAX_TIP_GAP = 6.0, 3.0, 120.0
+SERVER_GAP = 10.0                     # slow fallback path: one look per this many seconds
+KEEPALIVE_EVERY = 60                  # seconds between heartbeats that keep the sandbox PC from idling out
+BOOT_POLL, BOOT_LIMIT = 4.0, 12 * 60  # first ever start installs Ollama and pulls the model: allow minutes
+
+
+def clamp_fps(value) -> float:
+    try:
+        return min(max(float(value), MIN_FPS), MAX_FPS)
+    except (TypeError, ValueError):
+        return DEFAULT_FPS
+
+
+def clamp_gap(value) -> float:
+    try:
+        return min(max(float(value), MIN_TIP_GAP), MAX_TIP_GAP)
+    except (TypeError, ValueError):
+        return TIP_GAP
+
+
+def frame_delta(a: Optional[bytes], b: Optional[bytes]) -> float:
+    """Mean absolute difference of two equal-size grayscale thumbnails, 0..255. Missing or mismatched = 255 (changed)."""
+    if not a or not b or len(a) != len(b):
+        return 255.0
+    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+
+def fast_prompt(game: str, question: str, recent: list) -> str:
+    """Short, blunt instructions: small vision models answer short prompts far better than long rule lists."""
+    g = (game or "").strip()[:40] or "a video game"
+    if question:
+        return f"This is a screenshot of {g}. {str(question).strip()[:300]} Answer in one short sentence."
+    avoid = "; ".join(str(r)[:80] for r in (recent or [])[-3:])
+    avoid = f" Do not repeat: {avoid}." if avoid else ""
+    return (f"This is a screenshot of {g}. You are the player's coach. In under 15 words, give the single most useful "
+            f"thing to do right now: storm or zone, low health, low materials, an enemy nearby, or a better position."
+            f"{avoid} If this is a menu, lobby or loading screen, answer exactly: PASS")
+
+
+class FastCoach(Coach):
+    """~2 fps capture, newest-frame-wins analysis on Jarvis's sandbox PC. Same signals as Coach, so the UI is unchanged.
+
+    Threads: capture runs on the UI thread (Qt needs it), one worker does the network, one short-lived boot thread
+    wakes the sandbox. Everything the UI thread must touch (timers) goes through signals.
+    """
+
+    fast = True
+    _ready = Signal(str, str)          # boot thread -> UI thread: (url, model)
+    _boot_failed = Signal(str)         # boot thread -> UI thread: why
+
+    def __init__(self, ask_server: Callable[..., str], grab_fast: Callable[[int], Optional[tuple]],
+                 open_session: Callable[[], dict], keepalive: Callable[[], bool],
+                 ask_direct: Callable[[str, str, str, str], str], fps=None, tip_gap=None, max_age: float = MAX_AGE,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        """grab_fast(width) -> (jpeg_b64, thumbnail_bytes) | None.   open_session() -> {'ready', 'url', 'model'}.
+        keepalive() -> bool sandbox still alive.   ask_direct(url, model, prompt, jpeg_b64) -> text."""
+        super().__init__(ask_server, lambda: "")
+        self._grab_fast, self._open_session, self._keepalive, self._ask_direct = grab_fast, open_session, keepalive, ask_direct
+        self.fps, self.default_gap, self.tip_gap = clamp_fps(fps), clamp_gap(tip_gap), clamp_gap(tip_gap)
+        self.max_age, self._clock = max_age, clock
+        self.mode = "boot"             # boot (waking the PC) | direct (fast path) | server (slow fallback)
+        self.url = self.model = ""
+        self.latency = 0.0
+        self._slot: Optional[tuple] = None          # (captured_at, jpeg_b64, thumb, question): ONE slot, newest wins
+        self._lock = threading.Lock()
+        self._last_sig: Optional[bytes] = None
+        self._last_sent = self._last_tip = 0.0
+        self._cap_timer = QTimer(self)
+        self._cap_timer.timeout.connect(self._capture)
+        self._ka_timer = QTimer(self)
+        self._ka_timer.timeout.connect(self._ping)
+        self._ready.connect(self._on_ready)
+        self._boot_failed.connect(self._on_boot_failed)
+
+    # ------------------------------------------------------------------ lifecycle
+    def start(self, game: str = "", interval: Optional[int] = None) -> None:
+        """`interval` (from "...every 20 seconds") is the minimum gap between spoken callouts in fast mode."""
+        self.game = game
+        self.tip_gap = clamp_gap(interval) if interval else self.default_gap
+        self.interval = int(self.tip_gap)
+        self.recent.clear()
+        self.active, self.paused, self.busy, self.fails = True, False, False, 0
+        self.mode, self.latency = "boot", 0.0
+        with self._lock:
+            self._slot = None
+        self._last_sig, self._last_sent, self._last_tip = None, 0.0, 0.0
+        self._gen += 1
+        gen = self._gen
+        self.tip.emit("Waking Jarvis's PC\u2026", "status")
+        threading.Thread(target=self._boot, args=(gen,), daemon=True).start()
+        threading.Thread(target=self._loop, args=(gen,), daemon=True).start()
+
+    def stop(self, why: str = "user") -> None:
+        if not self.active:
+            return
+        self._cap_timer.stop()
+        self._ka_timer.stop()
+        with self._lock:
+            self._slot = None
+        super().stop(why)
+
+    def ask(self, question: str) -> None:
+        """Answer a spoken question about what is on screen right now, using a closer look than the watching frames."""
+        if self.mode == "boot":
+            self.tip.emit("Still waking Jarvis's PC, one moment.", "status")
+            return
+        frame = self._grab_fast(ASK_WIDTH)
+        if frame:
+            self.on_frame(frame[0], frame[1], question or "What should I do right now?")
+
+    # ------------------------------------------------------------------ boot
+    def _boot(self, gen: int) -> None:
+        deadline = self._clock() + BOOT_LIMIT
+        while gen == self._gen and self._clock() < deadline:
+            try:
+                info = self._open_session() or {}
+            except Exception as exc:
+                if gen == self._gen:
+                    self._boot_failed.emit(str(exc)[:160] or type(exc).__name__)
+                return
+            if info.get("ready") and info.get("url"):
+                if gen == self._gen:
+                    self._ready.emit(str(info["url"]), str(info.get("model") or ""))
+                return
+            time.sleep(BOOT_POLL)
+        if gen == self._gen:
+            self._boot_failed.emit("Jarvis's PC took too long to start.")
+
+    def _on_ready(self, url: str, model: str) -> None:
+        if not self.active:
+            return
+        self.url, self.model, self.mode, self.fails = url, model, "direct", 0
+        self._cap_timer.start(int(1000 / self.fps))
+        self._ka_timer.start(KEEPALIVE_EVERY * 1000)
+        self.tip.emit(f"Watching at {self.fps:g} frames a second.", "status")
+
+    def _on_boot_failed(self, why: str) -> None:
+        if not self.active:
+            return
+        self.mode, self.fails = "server", 0
+        self._cap_timer.start(int(1000 / self.fps))
+        self.tip.emit(f"Jarvis's PC isn't available ({why}). Using the slow path: one look every "
+                      f"{int(SERVER_GAP)} seconds.", "status")
+
+    def _ping(self) -> None:
+        if self.active and self.mode == "direct":
+            threading.Thread(target=self._keepalive_work, args=(self._gen,), daemon=True).start()
+
+    def _keepalive_work(self, gen: int) -> None:
+        try:
+            alive = self._keepalive()
+        except Exception:
+            return                                   # a missed heartbeat is not fatal; the next one retries
+        if not alive and gen == self._gen and self.mode == "direct":
+            self.mode = "boot"                       # sandbox was reaped: stop sending, wake it again
+            self.tip.emit("Jarvis's PC went to sleep. Waking it.", "status")
+            self._boot(gen)
+
+    # ------------------------------------------------------------------ capture (UI thread)
+    def _capture(self) -> None:
+        if not self.active or self.paused or self.mode not in ("direct", "server"):
+            return
+        frame = self._grab_fast(FRAME_WIDTH)
+        if frame:
+            self.on_frame(frame[0], frame[1])
+
+    def on_frame(self, jpeg_b64: str, thumb: Optional[bytes], question: str = "") -> bool:
+        """Gate a captured frame into the single slot. True if it will be analysed (an older unsent frame is replaced)."""
+        now = self._clock()
+        forced = bool(question) or self.mode == "server"
+        if not forced and frame_delta(thumb, self._last_sig) < DIFF_MIN and now - self._last_sent < IDLE_REFRESH:
+            return False
+        with self._lock:
+            self._slot = (now, jpeg_b64, thumb, question)
+        return True
+
+    # ------------------------------------------------------------------ worker
+    def _loop(self, gen: int) -> None:
+        while gen == self._gen:
+            if not self.process_one(gen):
+                time.sleep(0.05)
+
+    def process_one(self, gen: Optional[int] = None) -> bool:
+        """Analyse the newest frame if there is one. True if it did any work (the loop sleeps briefly otherwise)."""
+        gen = self._gen if gen is None else gen
+        with self._lock:
+            slot, self._slot = self._slot, None
+        if not slot:
+            return False
+        captured, jpeg, thumb, question = slot
+        now = self._clock()
+        if self.paused and not question:
+            return False
+        if self.mode == "server" and not question and now - self._last_sent < SERVER_GAP:
+            return False                              # slow path: drop the frame, a newer one will come
+        self._last_sig, self._last_sent = thumb, now
+        self.busy = True
+        try:
+            if self.mode == "direct":
+                raw = self._ask_direct(self.url, self.model, fast_prompt(self.game, question, self.recent), jpeg)
+            else:
+                raw = self._ask_server(jpeg, self.game, question, list(self.recent[-4:]))
+            err = None
+        except Exception as exc:
+            raw, err = "", exc
+        if gen != self._gen:
+            return True
+        self.busy = False
+        if err is not None:
+            self._on_error(err)
+            return True
+        self.fails = 0
+        done = self._clock()
+        age = done - captured
+        self.latency = age if not self.latency else 0.7 * self.latency + 0.3 * age
+        text = clean_tip(raw)
+        if question:
+            self.tip.emit(text or "I couldn't see enough on screen to answer that.", "answer")
+        elif age <= self.max_age and text and not is_repeat(text, self.recent) and done - self._last_tip >= self.tip_gap:
+            self._last_tip = done
+            self.recent.append(text)
+            self.tip.emit(text, "tip")
+        return True
+
+    def _on_error(self, err: Exception) -> None:
+        self.fails += 1
+        if self.fails < FAIL_LIMIT:
+            return
+        self.fails = 0
+        if self.mode == "direct":
+            self.mode = "server"                       # worker thread: only flips a flag, timers keep running
+            self.tip.emit(f"Jarvis's PC stopped answering ({type(err).__name__}). Using the slow path.", "status")
+            return
+        self.tip.emit(f"Couldn't reach the coach brain ({type(err).__name__}). Stopping.", "status")
+        self._give_up.emit()

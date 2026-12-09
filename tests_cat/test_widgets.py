@@ -117,29 +117,9 @@ def test_coach_tips_are_cleaned_and_deduped():
     assert not CO.is_repeat("Heal up first", ["Rotate now storm closing"])
 
 
-class FakeEngine:
-    """Stands in for CaptureEngine: hands the coach one frame and records who is holding capture."""
-
-    def __init__(self):
-        import numpy as np
-        from jarvis_cat.capture import Frame, thumb_of
-        img = np.zeros((90, 160, 3), np.uint8)
-        self.frame = Frame(1, time.monotonic(), img, thumb_of(img), True, 0.0, (160, 90))
-        self.stats, self.subs, self.holders = {"error": ""}, [], set()
-
-    def subscribe(self, fn): self.subs.append(fn)
-    def unsubscribe(self, fn): self.subs = [f for f in self.subs if f != fn]
-    def hold(self, name): self.holders.add(name)
-    def release(self, name): self.holders.discard(name)
-    def latest(self): return self.frame
-    def wait_for_frame(self, timeout=1.5): return self.frame
-
-
-def _coach(reply, cfg=None):
+def _coach(reply):
     got = []
-    eng = FakeEngine()
-    c = CO.Coach(lambda png, game, q, recent, trigger="", activity="": reply(game, q, recent), eng,
-                 {"min_gap_seconds": 0, "max_per_minute": 100, **(cfg or {})})
+    c = CO.Coach(lambda png, game, q, recent: reply(game, q, recent), lambda: "PNG")
     c.tip.connect(lambda text, kind: got.append((text, kind)))
     return c, got
 
@@ -156,17 +136,9 @@ def test_coach_speaks_only_when_there_is_something_to_say():
     c, got = _coach(lambda g, q, r: next(replies))
     c.start("fortnite", 30)
     for _ in range(3):
-        c._dispatch("test", "", forced=False)
+        c._tick()
         assert _wait(lambda: not c.busy)
     assert got == [("Storm closes in 20 seconds, rotate now.", "tip")]   # PASS silent, repeat dropped
-
-
-def test_coach_holds_capture_only_while_active():
-    c, _ = _coach(lambda g, q, r: "PASS")
-    c.start("x", 30)
-    assert "coach" in c.engine.holders and c._on_frame in c.engine.subs
-    c.stop("user")
-    assert not c.engine.holders and c._on_frame not in c.engine.subs
 
 
 def test_coach_one_request_at_a_time_and_pause():
@@ -175,9 +147,9 @@ def test_coach_one_request_at_a_time_and_pause():
         calls.append(1); time.sleep(0.15); return "Heal up."
     c, got = _coach(slow)
     c.start("fortnite", 30)
-    c._dispatch("a", "", False); c._dispatch("b", "", False); c._dispatch("c", "", False)   # 2nd and 3rd land mid-flight
+    c._tick(); c._tick(); c._tick()                  # second and third land while the first is in flight
     assert _wait(lambda: not c.busy) and len(calls) == 1
-    c.set_paused(True); c._dispatch("d", "", False)
+    c.set_paused(True); c._tick()
     assert len(calls) == 1                           # paused: no look
     c.ask("where do i go"); assert _wait(lambda: len(got) >= 2)
     assert got[-1][1] == "answer"
@@ -191,76 +163,12 @@ def test_coach_gives_up_after_repeated_failures_and_ignores_stale_replies():
     c.ended.connect(lambda why: ended.append(why))
     c.start("x", 30)
     for _ in range(CO.FAIL_LIMIT):
-        c._dispatch("t", "", False); assert _wait(lambda: not c.busy)
+        c._tick(); assert _wait(lambda: not c.busy)
     assert ended == ["errors"] and not c.active
     c2, got2 = _coach(lambda g, q, r: (time.sleep(0.1), "Late tip.")[1])
-    c2.start("x", 30); c2._dispatch("t", "", False); c2.stop("user")   # stopped while a reply was in flight
+    c2.start("x", 30); c2._tick(); c2.stop("user")   # stopped while a reply was in flight
     time.sleep(0.3)
     assert got2 == []
-
-
-def test_coach_sends_the_reason_and_activity_to_the_server():
-    seen = []
-    eng = FakeEngine()
-    c = CO.Coach(lambda png, game, q, recent, trigger="", activity="": (seen.append((trigger, activity, bool(png))), "PASS")[1],
-                 eng, {"min_gap_seconds": 0})
-    c.start("x", 30)
-    c._dispatch("a cue you taught me fired: storm", "", False)
-    assert _wait(lambda: seen) and seen[0][0].startswith("a cue you taught me") and seen[0][2]
-
-
-def _unit_thumb(v):
-    import numpy as np
-    return np.full((18, 32), v, np.uint8)
-
-
-def test_planner_fires_when_a_scene_cut_settles_not_while_it_is_still_changing():
-    P = CO.TriggerPlanner(heartbeat_s=999, min_gap_s=0, max_per_min=99)
-    P.reset(0.0)
-    fired, t = [], 0.0
-    for i in range(40):                                  # 2 s of one steady dark scene
-        t += 0.05
-        fired.append(P.feed(t, _unit_thumb(30), 0.001))
-    assert not any(fired)
-    for i in range(10):                                  # a hard cut to a bright scene that keeps animating
-        t += 0.05
-        fired.append(P.feed(t, _unit_thumb(200), 0.3 if i < 3 else 0.02))
-    assert not any(fired)                                # cut seen but it has not settled yet
-    for i in range(30):                                  # then it holds still
-        t += 0.05
-        r = P.feed(t, _unit_thumb(200), 0.001)
-        if r:
-            P.note_sent(t)                                # what the coach does when it dispatches
-        fired.append(r)
-    assert sum(1 for f in fired if f) == 1 and "scene" in [f for f in fired if f][0]
-
-
-def test_planner_check_in_needs_live_action_and_respects_gap_and_cap():
-    P = CO.TriggerPlanner(heartbeat_s=5, min_gap_s=0, max_per_min=2)
-    P.reset(0.0)
-    t, out = 0.0, []
-    for i in range(300):                                 # 15 s of a still screen: no check-ins at all
-        t += 0.05
-        out.append(P.feed(t, _unit_thumb(50), 0.0))
-    assert not any(out)
-    for i in range(200):                                 # then live action
-        t += 0.05
-        r = P.feed(t, _unit_thumb(50 + i % 7), 0.05)
-        if r:
-            P.note_sent(t); out.append(r)
-    assert 1 <= len([o for o in out if o]) <= 2          # capped at 2 a minute
-    assert P.allowed(t, forced=True)                     # your own question still goes through
-
-
-def test_planner_min_gap_blocks_back_to_back_looks():
-    P = CO.TriggerPlanner(heartbeat_s=1, min_gap_s=10, max_per_min=99)
-    P.reset(0.0)
-    P.note_sent(5.0)
-    assert not P.allowed(8.0) and P.allowed(15.5) and P.allowed(8.0, forced=True)
-
-
-def test_activity_words():
-    assert CO.activity_word(0.0) == "calm" and CO.activity_word(0.03) == "moderate" and CO.activity_word(0.2) == "busy"
 
 
 # ---------------------------------------------------------------- controller routing
@@ -276,7 +184,7 @@ class WidgetClient(FakeClient):
         self.designed.append(text)
         return {"kind": "counter", "title": "Squad kills", "exec": "calc.exe"}
 
-    def coach_tip(self, png, game="", question="", recent=None, trigger="", activity=""):
+    def coach_tip(self, png, game="", question="", recent=None):
         return "PASS"
 
 
@@ -306,21 +214,11 @@ class FakeOverlays:
         return None
 
 
-class FakeSenses:
-    def __init__(self, overlays):
-        self.overlays, self.handled = overlays, []
-
-    def handle(self, cmd):
-        self.handled.append(cmd)
-        return {"learn": "Drag a box.", "forget": "Forgot 1 cue.", "list": "Watching for: chest."}[cmd[0]]
-
-
 def routed():
     ctrl = make()
     ctrl.client = WidgetClient()
     ctrl.overlays = FakeOverlays()
     ctrl.coach.start = lambda game="", interval=None: ctrl.overlays.calls.append(("coach_start", game, interval))
-    ctrl.senses = FakeSenses(ctrl.overlays)
     ctrl.coach.active = False
     ctrl.speak = lambda text: ctrl.overlays.calls.append(("said", text))
     return ctrl
@@ -353,7 +251,7 @@ def test_coach_request_starts_the_coach_with_the_game():
     ctrl = routed()
     ctrl.submit("hey jarvis be my fortnite coach for this game")
     assert ("open_coach", "fortnite") in ctrl.overlays.calls
-    assert ("coach_start", "fortnite", 20) in ctrl.overlays.calls
+    assert ("coach_start", "fortnite", None) in ctrl.overlays.calls        # fast mode: no 30s timer, config decides fps
     assert ctrl.client.sent == []
 
 
@@ -373,21 +271,3 @@ def test_everything_else_still_behaves_as_before():
     ctrl = routed()
     ctrl.submit("what's the capital of france")           # still goes to Jarvis
     assert wait(lambda: ctrl.client.sent) and no_overlay_calls(ctrl)
-
-
-def test_cue_commands_go_to_senses_and_never_to_chat():
-    ctrl = routed()
-    ctrl.submit("learn it")
-    ctrl.submit("forget the chest cue")
-    ctrl.submit("what are you watching for")
-    assert [c[0] for c in ctrl.senses.handled] == ["learn", "forget", "list"]
-    assert ctrl.client.sent == [] and no_overlay_calls(ctrl)
-
-
-def test_first_counter_gets_a_one_time_teach_hint():
-    ctrl = routed()
-    said = []
-    ctrl.say = lambda text, ms=0: said.append(text)
-    ctrl.submit("show me a counter for every chest i open")
-    ctrl.submit("show me a counter for every kill i get")
-    assert len([s for s in said if "learn it" in s]) == 1

@@ -32,7 +32,19 @@ async function main() {
   const c = Config.cfg();
   const industry = Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
   const city = Config.str("REVAMP_CITY", c.defaultCity);
-  const count = Math.min(Config.num("REVAMP_COUNT", c.batchSize), c.maxPerRun);
+  const scheduled = Config.str("REVAMP_TRIGGER") === "schedule";
+  // Scheduled runs build a small batch (REVAMP_AUTO_COUNT, default 3); commands use the normal batch size.
+  const count = Math.min(Config.num("REVAMP_COUNT", scheduled ? Config.num("REVAMP_AUTO_COUNT", 3) : c.batchSize), c.maxPerRun);
+
+  if (scheduled) {
+    // Don't pile up previews you haven't answered yet (default: stop at 5 waiting). No WhatsApp spam, just a log line.
+    const maxWaiting = Math.max(1, Config.num("REVAMP_MAX_WAITING", 5));
+    const waiting = (await Store.listJobs({ status: "awaiting_approval" })).length;
+    if (waiting >= maxWaiting) {
+      log(`Scheduled run skipped: ${waiting} preview(s) already waiting for your OK (limit ${maxWaiting}).`);
+      return;
+    }
+  }
 
   if (!city) {
     await notifyOwner("Website revamp couldn't start: no city given. Say which city to search, or set REVAMP_DEFAULT_CITY.");
@@ -100,6 +112,7 @@ async function main() {
   }
 
   await Persistence.flush();
+  if (scheduled && !built.length) { log("Scheduled run found nothing new to pitch."); return; }
   await notifyOwner(
     built.length
       ? `Revamp run done: ${built.length} preview(s) waiting for your OK (${industry}, ${city}). Scanned ${scanned} sites.`
