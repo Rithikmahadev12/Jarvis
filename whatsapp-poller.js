@@ -47,6 +47,11 @@ function getSolanaWallet() {
   if (!_SolanaWallet) _SolanaWallet = require("./solana-wallet");
   return _SolanaWallet;
 }
+let _Revamp = null;
+function getRevamp() {
+  if (!_Revamp) _Revamp = require("./revamp");
+  return _Revamp;
+}
 let _EarnBrain = null;
 function getEarnBrain() {
   if (!_EarnBrain) _EarnBrain = require("./earn-brain");
@@ -339,6 +344,19 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
 
   // Title — owner gets "Sir" (or WA_TITLE env override), others get their name
   const T = role === "owner" ? (process.env.WA_TITLE || "Sir") : name;
+
+  // ── 0. WEBSITE REVAMP APPROVALS ───────────────────────────────
+  // "yes a3f9" / "no a3f9" / "yes all" answer the preview messages the
+  // revamp-build Action sends. Returns null when it isn't one, so every
+  // other flow (Earn approvals, normal chat) is untouched.
+  if (role === "owner" && text) {
+    try {
+      const revampReply = await getRevamp().processOwnerApproval(text);
+      if (revampReply) return revampReply;
+    } catch (e) {
+      console.warn("[REVAMP] Approval handling failed:", e.message);
+    }
+  }
 
   // ── 1. EARN REPLY INTERCEPTION ────────────────────────────────
   if (text) {

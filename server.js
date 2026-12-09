@@ -4844,6 +4844,46 @@ Daily cycle is ${(typeof args.daily === "boolean" ? args.daily : st.enabled) ? "
       }
     }
 
+    // ── WEBSITE REVAMP (see revamp.js) ────────────────────────────
+    // Heavy work runs in GitHub Actions; these just start it / answer approvals.
+    case "run_website_revamp": {
+      const Revamp = require("./revamp");
+      const r = await Revamp.dispatchBuild({ industry: args.industry, city: args.city, count: args.count });
+      if (r.needCity) return { reply: `Which city should I search, ${T}?`, action: "ASK_REVAMP_CITY", intent: "revamp" };
+      if (!r.ok) return { reply: `I couldn't start the website run, ${T}. ${r.error}`, intent: "revamp" };
+      return { reply: `On it, ${T}. Searching ${r.city} for ${r.industry}s with dated sites and building up to ${r.count} previews. I'll WhatsApp each one for your approval before anything goes out.`, action: "REVAMP_STARTED", intent: "revamp" };
+    }
+
+    case "approve_revamp_outreach": {
+      const Revamp = require("./revamp");
+      const r = await Revamp.approve({ query: args.business, decision: args.decision === "no" ? "no" : "yes" });
+      return { reply: r.reply, action: "REVAMP_APPROVAL", intent: "revamp" };
+    }
+
+    case "revamp_status": {
+      const Revamp = require("./revamp");
+      const s = await Revamp.statusSummary();
+      if (!s.total) return { reply: `Nothing has been built yet, ${T}.`, intent: "revamp" };
+      const parts = Object.entries(s.byStatus).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`).join(", ");
+      const wait = s.waiting.length ? ` Waiting on you: ${s.waiting.map(w => `${w.name} (${w.id})`).join(", ")}.` : "";
+      return { reply: `${s.total} total, ${T}: ${parts}.${wait}`, intent: "revamp" };
+    }
+
+    case "send_revamp_payment_link": {
+      const Revamp = require("./revamp");
+      const r = await Revamp.createPaymentLink({ businessName: args.business_name, tier: args.tier === "transfer" ? "transfer" : "hosted", emailIt: !!args.email_it });
+      if (r.error) return { reply: r.error, intent: "revamp" };
+      const tail = r.emailed ? ` I emailed it to them.` : (r.emailNote ? ` ${r.emailNote}` : "");
+      return { reply: `Payment link ready for ${r.job.business.name}, ${T}: $${r.amount} USDC one-time (${r.tier}). ${r.uri}${tail}`, action: "REVAMP_PAYMENT_LINK", intent: "revamp" };
+    }
+
+    case "deliver_revamp_site": {
+      const Revamp = require("./revamp");
+      const r = await Revamp.deliverSite({ businessName: args.business_name, force: !!args.force });
+      if (r.error) return { reply: r.error, intent: "revamp" };
+      return { reply: `Delivered, ${T}. Emailed ${r.job.business.name} at ${r.emailedTo} (${r.tier === "transfer" ? "zip with publish instructions" : "live link"}).`, action: "REVAMP_DELIVERED", intent: "revamp" };
+    }
+
     case "download_website": {
       const name = (args.name || "").trim();
       if (!name) return { reply: `Which site should I download, ${T}?`, action: "ASK_DOWNLOAD_WEBSITE", intent: "website_download" };

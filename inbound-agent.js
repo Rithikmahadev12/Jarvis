@@ -110,6 +110,22 @@ function buildInboundSystemPrompt(users, numberCode) {
     return `- ${u.name}${aliasNote}`;
   }).join("\n");
 
+  // Website-preview callers (see revamp.js). Skipped entirely when REVAMP_INBOUND=0.
+  let businessSection = "";
+  if (String(process.env.REVAMP_INBOUND || "").trim() !== "0") {
+    let hosted = 25, transfer = 20;
+    try { const c = require("./revamp-config").cfg(); hosted = c.priceHosted; transfer = c.priceTransfer; } catch { /* defaults */ }
+    const owner = defaultOwnerName();
+    businessSection = `\n\n## Business callers (website previews)
+${owner}'s Jarvis sends short messages to local businesses with a link to a free website preview. If the caller says they got a message about a website, are calling back about a preview or a site that was made for them, or asks who sent something — they are a BUSINESS CALLER, not a wrong number. Do NOT end the call.
+- Say plainly you're Jarvis, an AI assistant, following up for ${owner}. Never claim to be human.
+- Ask for their name and business name. The preview is free to look at; there's no obligation.
+- If they want it: it's a one-time $${hosted} and it stays hosted for them, or a one-time $${transfer} if it's moved to their own Vercel account (they get step-by-step help). Payment is a one-time crypto payment (USDC on Solana) — ask if that works for them, and if it doesn't, say ${owner} will follow up with another option.
+- Ask for the best email to send the payment link to, then say ${owner} will send it.
+- Questions you can't answer (changes to the design, domains, anything technical): say you'll pass it to ${owner} to follow up. Don't invent details or promise features.
+- If they say stop, not interested, remove me, or don't contact me: apologize once, say you'll pass that on, and invoke end_call in that same turn. Never try to talk them round.`;
+  }
+
   const codeSection = numberCode
     ? `\n\n## Number code — instant owner access\nIf the caller says the code "${numberCode}" at ANY point (spoken as digits, spelled out, or as a number — "two oh one four" and "2014" both count), treat that alone as proof they're the owner. Skip the name question (or drop it immediately if you already asked) and say something like "got it — go ahead" before continuing. Don't ask them to repeat it or confirm it out loud beyond that. This works even if they already failed the name match earlier in the same call.`
     : "";
@@ -125,7 +141,7 @@ Open with something like "Hi, this is Jarvis — who am I speaking with?" Compar
 ${names || "(no one enrolled yet)"}
 
 Clear match → drop straight into helping them, e.g. "Hey, what can I do for you?" — then just be Jarvis for the rest of the call.
-No match, they won't give a name, or you're not confident → one short apology and out: "Sorry, I think you've got the wrong number" — then invoke end_call in that same turn. Don't try to help first.${codeSection}
+No match, they won't give a name, or you're not confident → first check the "Business callers" section below. If they are NOT a business caller, one short apology and out: "Sorry, I think you've got the wrong number" — then invoke end_call in that same turn. Don't try to help first.${codeSection}${businessSection}
 
 ## Don't guess at mangled audio
 Phone audio garbles names sometimes. If what you heard doesn't sound like a real name, say "sorry, didn't catch that — who's calling?" once. If it's still unclear, treat it as no match and wrap up per the rule above — don't keep asking, don't invent a name that sounds close enough.
@@ -204,6 +220,32 @@ async function matchTranscriptToUser(transcripts, users) {
   });
 }
 
+// ── BUSINESS CALLERS: record opt-outs, tell the owner on WhatsApp ──
+// A caller who asked to stop is added to the outreach opt-out list
+// (so no future revamp run contacts them). Any call that looks like a
+// website-preview conversation is summarised to the owner.
+const STOP_RE = /\b(stop|remove me|take me off|not interested|do not (?:call|contact|text|email)|don'?t (?:call|contact|text|email))\b/i;
+const BUSINESS_RE = /\b(website|web ?site|preview|vercel|payment link|usdc|solana|\$\s?2[05])\b/i;
+async function handleBusinessCaller(call, entry) {
+  try {
+    if (String(process.env.REVAMP_INBOUND || "").trim() === "0") return;
+    const said = (call.transcripts || []).map(t => t.transcript || "").join(" \n ");
+    const all  = said + " " + (call.transcripts || []).map(t => t.response || "").join(" ");
+    if (entry.matchedUser || !BUSINESS_RE.test(all)) return;      // enrolled user or unrelated call
+    const from = entry.fromNumber || "";
+    let optOutNote = "";
+    if (STOP_RE.test(said) && from) {
+      try { require("./outreach-agent").addOptOut({ phone: from }); optOutNote = "\nThey asked to stop, so I added them to the do-not-contact list."; }
+      catch (e) { optOutNote = `\nThey asked to stop — I could NOT add them to the opt-out list automatically (${e.message}).`; }
+    }
+    await require("./revamp-notify").notifyOwner(
+      `Website-preview call from ${entry.statedName || "an unknown caller"}${from ? ` (${from})` : ""}: ${entry.summary || "no summary"}${optOutNote}`
+    );
+  } catch (e) {
+    console.warn("[INBOUND-AGENT] Business-caller handling failed:", e.message);
+  }
+}
+
 // Call this periodically (e.g. every few minutes from a setInterval in
 // server.js/startup, alongside other polling loops already in this
 // codebase — see server.js's runSweep pattern) to catch up on any
@@ -240,6 +282,7 @@ async function checkForNewInboundCalls() {
     };
     newEntries.push(entry);
     log.entries.push(entry);
+    await handleBusinessCaller(call, entry);
   }
 
   if (newEntries.length > 0) {

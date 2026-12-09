@@ -80,7 +80,7 @@ const SYNONYMS = {
   bounty: ["bounty"], bounties: ["bounty"], github: ["bounty"],
   calendar: ["calendar"], meeting: ["calendar", "teams"], appointment: ["calendar", "appointment"],
   call: ["call"], phone: ["phone", "call"], text: ["message"],
-  outreach: ["outreach"], website: ["website"], leads: ["businesses"],
+  outreach: ["outreach", "revamp"], website: ["website"], leads: ["businesses"],
 };
 
 function stemMatch(word, part) {

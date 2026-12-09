@@ -1,0 +1,114 @@
+"use strict";
+// ═══════════════════════════════════════════════════════════════
+// J.A.R.V.I.S — revamp-build (GitHub Action job)
+//
+// industry + city → find businesses with weak sites → build a preview
+// site for each → deploy to Vercel → check it opens with no login →
+// save the job as "awaiting_approval" → WhatsApp you the link.
+// NOTHING is sent to any business here. That only happens after you
+// reply "yes <code>" (see scripts/revamp-send.js).
+// ═══════════════════════════════════════════════════════════════
+
+const Persistence = require("../persistence");
+const Config = require("../revamp-config");
+const Store  = require("../revamp-store");
+const Scout  = require("../revamp-scout");
+const Site   = require("../revamp-site");
+const Vercel = require("../revamp-vercel");
+const { notifyOwner } = require("../revamp-notify");
+
+const log = (m) => console.log(`[REVAMP-BUILD] ${m}`);
+
+function knownFn() {
+  try {
+    const O = require("../outreach-agent");
+    if (typeof O.isKnown === "function") return (b) => O.isKnown(b);
+  } catch (e) { log(`outreach-agent not loadable (${e.message}) — skipping its contacted/opt-out check.`); }
+  return () => false;
+}
+
+async function main() {
+  await Persistence.pullAll();
+  const c = Config.cfg();
+  const industry = Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
+  const city = Config.str("REVAMP_CITY", c.defaultCity);
+  const count = Math.min(Config.num("REVAMP_COUNT", c.batchSize), c.maxPerRun);
+
+  if (!city) {
+    await notifyOwner("Website revamp couldn't start: no city given. Say which city to search, or set REVAMP_DEFAULT_CITY.");
+    throw new Error("No city.");
+  }
+  const sender = await Config.resolveSender();
+  if (!sender.email && !sender.phone) {
+    await notifyOwner("Website revamp stopped: Jarvis has no email inbox or phone number to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.");
+    throw new Error("No reply channel.");
+  }
+
+  log(`Searching "${industry}" in "${city}" for up to ${count} prospect(s)…`);
+  const { prospects, scanned, skipped } = await Scout.findProspects({ industry, city, limit: count, known: knownFn(), log });
+  log(`Scanned ${scanned} site(s); ${prospects.length} qualified, ${skipped.length} skipped.`);
+
+  let current = await Vercel.pickAccount();
+  const max = c.vercelMaxProjects;
+  const built = [];
+  for (const p of prospects) {
+    if (current.error) {
+      await notifyOwner(current.error === "all_full"
+        ? `Website revamp paused: every Vercel account is full. Add another token as ${Config.nextVercelEnvName()} (vercel.com → Account Settings → Tokens) in Render and the GitHub secrets, then run it again.`
+        : "Website revamp stopped: no VERCEL_TOKEN is set.");
+      break;
+    }
+    const b = p.business;
+    const acct = current.account;           // pinned: `current` may roll to the next account below
+    try {
+      const made = Site.createSite({ ...b, template: c.template });
+      const dep = await Vercel.deploySite(acct, made.siteDir, b.name);
+      if (!dep.ok) { log(`${b.name}: deploy failed — ${dep.error}`); continue; }
+      const ver = await Vercel.verifyPublic(dep.url);
+      if (!ver.ok) {
+        log(`${b.name}: preview not publicly viewable (${ver.error}) — deleting it.`);
+        await Vercel.deleteProject(acct, dep.projectId || dep.projectName);
+        continue;
+      }
+      current.count += 1;
+      const warn = await Vercel.capacityMessage(acct, current.count);
+      if (warn) await notifyOwner(warn);
+      if (current.count >= max) current = await Vercel.pickAccount();
+
+      const msg = Config.buildMessage({ businessName: b.name, previewUrl: dep.url, sender });
+      const id = await Store.newJobId();
+      const manual = !b.contact_url;
+      const job = {
+        id, status: "awaiting_approval", template: c.template, business: b, previewUrl: dep.url,
+        vercel: { accountIndex: acct.index, projectId: dep.projectId, projectName: dep.projectName },
+        message: msg, findings: p.findings, weakness: p.weakness, form: p.form, manual,
+        industry, city, createdAt: new Date().toISOString(), notifiedAt: new Date().toISOString(),
+      };
+      await Store.putJob(job);
+      built.push(job);
+      log(`${b.name}: preview ${dep.url} (job ${id}${manual ? ", no contact form" : ""})`);
+
+      await notifyOwner(
+        `Preview ready: ${b.name}${b.city ? ` (${b.city})` : ""}\n${dep.url}\n\n` +
+        (manual ? "I couldn't find a usable contact form, so if you approve I'll send you their details to contact yourself.\n\n"
+                : "") +
+        `Reply "yes ${id}" to send them the message, or "no ${id}" to skip.`
+      );
+    } catch (e) {
+      log(`${b.name}: failed — ${e.message}`);
+    }
+  }
+
+  await Persistence.flush();
+  await notifyOwner(
+    built.length
+      ? `Revamp run done: ${built.length} preview(s) waiting for your OK (${industry}, ${city}). Scanned ${scanned} sites.`
+      : `Revamp run done: nothing new to pitch in ${city} this time (scanned ${scanned} sites).`
+  );
+}
+
+main().catch(async (e) => {
+  console.error("[REVAMP-BUILD] Fatal:", e.message);
+  await notifyOwner(`Website revamp build failed: ${String(e.message).slice(0, 300)}`);
+  process.exit(1);
+});
