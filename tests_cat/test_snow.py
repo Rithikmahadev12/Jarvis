@@ -86,16 +86,40 @@ def test_start_when_already_running(monkeypatch):
     assert snow.start() == (True, "The snow is already falling")
 
 
-def test_start_uses_the_saved_exe(monkeypatch, tmp_path):
+def test_start_with_a_saved_exe_refreshes_in_the_background(monkeypatch, tmp_path):
     exe = tmp_path / "snowystarr.exe"
     exe.write_bytes(b"x")
-    launched = []
+    started = []
     monkeypatch.setattr(snow, "_windows", lambda: True)
     monkeypatch.setattr(snow, "is_running", lambda: False)
     monkeypatch.setattr(snow, "exe_path", lambda: exe)
-    monkeypatch.setattr(snow, "_launch", lambda path: launched.append(path) or (True, "Let it snow"))
+    monkeypatch.setattr(snow.threading, "Thread", lambda **kw: type(
+        "T", (), {"start": lambda self: started.append(kw["args"])})())
     assert snow.start() == (True, "Let it snow")
-    assert launched == [exe]
+    assert started == [(True,)]
+
+
+def test_refresh_downloads_only_when_the_published_build_differs(monkeypatch, tmp_path):
+    exe = tmp_path / "snowystarr.exe"
+    exe.write_bytes(b"old")
+    calls = {"download": 0, "launch": 0}
+    monkeypatch.setattr(snow, "exe_path", lambda: exe)
+    monkeypatch.setattr(snow, "download", lambda *a, **k: calls.__setitem__("download", calls["download"] + 1))
+    monkeypatch.setattr(snow, "_launch", lambda path: calls.__setitem__("launch", calls["launch"] + 1))
+    monkeypatch.setattr(snow, "published_hash", lambda: snow._file_hash(exe))
+    snow._download_then_launch(True)
+    assert calls == {"download": 0, "launch": 1}
+    monkeypatch.setattr(snow, "published_hash", lambda: "f" * 64)
+    snow._download_then_launch(True)
+    assert calls == {"download": 1, "launch": 2}
+    monkeypatch.setattr(snow, "published_hash", lambda: None)
+    snow._download_then_launch(True)
+    assert calls == {"download": 1, "launch": 3}
+
+
+def test_published_hash_rejects_junk():
+    assert snow.published_hash(lambda url: b"nope") is None
+    assert snow.published_hash(lambda url: b"A" * 64) == "a" * 64
 
 
 def test_start_downloads_in_the_background_once(monkeypatch, tmp_path):

@@ -93,6 +93,8 @@ struct Scene::Flake {
     float born = 1.0f;                // fade-in 0..1
     float life = 0.0f, lifeMax = 1.0f;  // while landed: remaining fade time
     bool landed = false;
+    uint64_t ledge = 0;  // while landed on a window's top edge: which one
+    float ledgeX = 0.0f; // ... and where along it (px from its left end)
     Perch perch;      // while landed on a bough or a hat
     bool background = false;
     bool retire = false;  // remove instead of respawning
@@ -194,6 +196,8 @@ void Scene::Configure(const SceneGeometry& geo, const SimParams& params) {
         glints_.clear();
         driftBitmap_.Reset();
         driftOld_.Reset();
+        ledges_.clear();
+        balls_.Clear();
     }
     plowDwell_ = 0.0f;
     plowValid_ = false;
@@ -371,6 +375,7 @@ void Scene::SetParams(const SimParams& params) {
     if (kinds_.empty()) kinds_.push_back(FlakeKind::Soft);
 
     drift_.SetParams(DriftParamsNow());
+    for (auto& ledge : ledges_) ledge->drift.SetParams(LedgeParams());
     scenery_.SetTrees(params.trees, params.treeAmount);
     scenery_.SetSnowmen(params.snowmen, params.snowmanAmount);
     scenery_.SetSnowDepth(SnowDepth());
@@ -584,9 +589,13 @@ void Scene::Update(float dt, double time, const CursorState& cursor) {
     if (params_.mouse && cursor.valid) pointer = {true, cursor.x, cursor.y, cursor.vx, cursor.vy};
     lights_.Update(dt, time, windNow_, pointer);
     SpawnClumps();
-    UpdatePlow(dt, cursor);
+    CursorState plowCursor = cursor;
+    if (cursor.grab) plowCursor.valid = false;  // Ctrl: the pointer scoops a snowball instead of plowing
+    UpdatePlow(dt, plowCursor);
     UpdateParticles(dt);
     drift_.Update(dt, windNow_);
+    UpdateLedges(dt);
+    UpdateBalls(dt, cursor);
     UpdateGlints(dt);
 }
 
@@ -618,7 +627,19 @@ void Scene::UpdateFlakes(float dt, const CursorState& cursor) {
 
         if (f.landed) {
             f.life -= dt;
-            if (f.perch.kind >= 0) {
+            if (f.ledge != 0) {
+                const Ledge* l = FindLedge(f.ledge);
+                if (!l) {
+                    // The window is gone: the snow on it falls again.
+                    f.landed = false;
+                    f.ledge = 0;
+                    f.vx = 0.0f;
+                    f.vy = 0.3f * f.fall;
+                    continue;
+                }
+                f.x = l->left + f.ledgeX;
+                f.y = l->top - l->drift.HeightAt(f.ledgeX) - f.diameter * 0.12f;
+            } else if (f.perch.kind >= 0) {
                 float px, py;
                 if (!scenery_.PerchPoint(f.perch, px, py)) {
                     // The snow under it is gone (knocked off, melted): it falls again.
@@ -691,6 +712,22 @@ void Scene::UpdateFlakes(float dt, const CursorState& cursor) {
             f.y + r >= scenery_.Top() && scenery_.Catch(f.x, y0, f.y, r, propAmount, f.id, &f.perch)) {
             LandOnProp(f);
             continue;
+        }
+        if (!ledges_.empty() && !f.background && f.vy > 0.0f) {
+            bool caught = false;
+            for (const auto& lp : ledges_) {
+                Ledge& l = *lp;
+                const float width = static_cast<float>(l.drift.Width());
+                if (!l.drift.Enabled() || width < 2.0f || f.x < l.left || f.x >= l.left + width) continue;
+                const float lx = Clamp(f.x - l.left, 0.0f, width - 1.0f);
+                const float surface = l.top - l.drift.HeightAt(lx);
+                if (f.y + r * 0.5f >= surface && y0 + r * 0.5f < surface + 2.0f * s) {
+                    LandOnLedge(f, l, lx);
+                    caught = true;
+                    break;
+                }
+            }
+            if (caught) continue;
         }
         if (driftOn && !f.background && f.x > -r && f.x < W + r) {
             float surface = geo_.groundY - drift_.HeightAt(Clamp(f.x, 0.0f, W - 1.0f));
@@ -856,8 +893,148 @@ void Scene::ClearDrift(bool animated) {
     if (animated) drift_.MeltAway(2.0f);
     else drift_.Clear();
     scenery_.ClearSnow(animated);
+    for (auto& ledge : ledges_) {
+        if (animated) ledge->drift.MeltAway(2.0f);
+        else ledge->drift.Clear();
+    }
+    balls_.Clear();
     for (Flake& f : flakes_)
         if (f.landed) f.life = std::min(f.life, 0.4f);
+}
+
+
+// ---------------------------------------------------------------------------
+// Snow on window tops
+// ---------------------------------------------------------------------------
+
+// A window's drift is a low one: under half the height of the taskbar's, spilling off both ends.
+DriftParams Scene::LedgeParams() const {
+    DriftParams dp = DriftParamsNow();
+    dp.maxHeight *= 0.45f;
+    dp.leftOpen = true;
+    dp.rightOpen = true;
+    return dp;
+}
+
+void Scene::ConfigureLedge(Ledge& ledge, int widthPx) {
+    ledge.drift.Configure(std::max(widthPx, 16), LedgeParams());
+    ledge.bitmap.Reset();
+    ledge.uploadAll = true;
+}
+
+Scene::Ledge* Scene::FindLedge(uint64_t id) {
+    for (auto& l : ledges_)
+        if (l->id == id) return l.get();
+    return nullptr;
+}
+
+void Scene::SetLedges(const std::vector<LedgeWindow>& windows) {
+    if (!drift_.Enabled() || windows.empty()) {
+        ledges_.clear();
+        return;
+    }
+    constexpr size_t kMaxLedges = 12;
+    std::vector<uint64_t> keep;
+    for (const LedgeWindow& w : windows) {
+        if (keep.size() >= kMaxLedges) break;
+        const int width = static_cast<int>(std::lround(w.right - w.left));
+        if (width < 16 || !std::isfinite(w.left) || !std::isfinite(w.top)) continue;
+        Ledge* l = FindLedge(w.id);
+        if (!l) {
+            ledges_.push_back(std::make_unique<Ledge>());
+            l = ledges_.back().get();
+            l->id = w.id;
+            l->left = w.left;
+            l->top = w.top;
+            ConfigureLedge(*l, width);
+        } else if ((l->drift.Width() > width + 1 || l->drift.Width() < width - 1)) {
+            ConfigureLedge(*l, width);
+        }
+        l->targetLeft = w.left;
+        l->targetTop = w.top;
+        keep.push_back(w.id);
+    }
+    ledges_.erase(std::remove_if(ledges_.begin(), ledges_.end(),
+                                 [&](const std::unique_ptr<Ledge>& l) {
+                                     return std::find(keep.begin(), keep.end(), l->id) == keep.end();
+                                 }),
+                  ledges_.end());
+}
+
+void Scene::UpdateLedges(float dt) {
+    if (ledges_.empty()) return;
+    const float k = ApproachFactor(dt, 0.04f);
+    for (auto& lp : ledges_) {
+        Ledge& l = *lp;
+        l.left += (l.targetLeft - l.left) * k;
+        l.top += (l.targetTop - l.top) * k;
+        l.drift.Update(dt, windNow_);
+    }
+}
+
+void Scene::LandOnLedge(Flake& f, Ledge& ledge, float localX) {
+    f.landed = true;
+    f.ledge = ledge.id;
+    f.ledgeX = localX;
+    f.lifeMax = f.life = rng_.Range(0.9f, 2.4f) * (f.kind == FlakeKind::Dot ? 0.6f : 1.0f);
+    ledge.drift.Deposit(localX, f.diameter, driftBoost_, std::pow(sceneryNow_, 0.3f));
+}
+
+void Scene::DrawLedge(ID2D1DeviceContext* dc, Ledge& ledge) {
+    const int w = ledge.drift.TexWidth(), h = ledge.drift.TexHeight();
+    if (w <= 0 || h <= 0 || !ledge.drift.Enabled()) return;
+    constexpr int kMaxSpans = 8;
+    int x0[kMaxSpans], x1[kMaxSpans];
+    int spans = ledge.drift.Shade(x0, x1, kMaxSpans);
+    if (ledge.bitmap) {
+        const D2D1_SIZE_U size = ledge.bitmap->GetPixelSize();
+        if (size.width != static_cast<UINT32>(w) || size.height != static_cast<UINT32>(h)) ledge.bitmap.Reset();
+    }
+    if (!ledge.bitmap) {
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(dc->CreateBitmap(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)), nullptr, 0, props,
+                                    &ledge.bitmap)))
+            return;
+        ledge.uploadAll = true;
+    }
+    if (ledge.uploadAll) {
+        x0[0] = 0;
+        x1[0] = w;
+        spans = 1;
+        ledge.uploadAll = false;
+    }
+    for (int i = 0; i < spans; ++i) {
+        if (x1[i] <= x0[i]) continue;
+        D2D1_RECT_U r = {static_cast<UINT32>(x0[i]), 0, static_cast<UINT32>(x1[i]), static_cast<UINT32>(h)};
+        ledge.bitmap->CopyFromMemory(&r, ledge.drift.Pixels() + x0[i], static_cast<UINT32>(w) * 4u);
+    }
+    if (ledge.drift.Empty() && spans == 0) return;
+    const float left = std::round(ledge.left);
+    const float top = std::round(ledge.top) - static_cast<float>(ledge.drift.GroundRow());
+    dc->DrawBitmap(ledge.bitmap.Get(), D2D1::RectF(left, top, left + static_cast<float>(w), top + static_cast<float>(h)),
+                   1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+}
+
+// ---------------------------------------------------------------------------
+// Snowballs
+// ---------------------------------------------------------------------------
+
+void Scene::UpdateBalls(float dt, const CursorState& cursor) {
+    Snowballs::Input in;
+    in.valid = params_.mouse && cursor.valid && drift_.Enabled() && (geo_.plowable || cursor.y < geo_.groundY);
+    in.grab = cursor.grab;
+    in.x = cursor.x;
+    in.y = cursor.y;
+    in.vx = cursor.vx;
+    in.vy = cursor.vy;
+    in.width = static_cast<float>(geo_.width);
+    in.groundY = geo_.groundY;
+    in.dpi = geo_.dpiScale;
+    const float W = in.width;
+    balls_.Update(
+        dt, in, [&](float x) { return geo_.groundY - drift_.HeightAt(Clamp(x, 0.0f, std::max(W - 1.0f, 0.0f))); },
+        [&](float x0, float x1, float ceiling) { return drift_.Plow(x0, x1, ceiling); });
 }
 
 // ---------------------------------------------------------------------------
@@ -878,6 +1055,10 @@ D2D1_COLOR_F Scene::Tint(const Flake& f) const {
 void Scene::ReleaseDeviceResources() {
     driftBitmap_.Reset();
     driftOld_.Reset();
+    for (auto& ledge : ledges_) {
+        ledge->bitmap.Reset();
+        ledge->uploadAll = true;
+    }
     scenery_.ReleaseDeviceResources();
     lights_.ReleaseDeviceResources();
     batch_.Reset();
@@ -1086,6 +1267,10 @@ void Scene::Draw(ID2D1DeviceContext* dc, const FlakeAtlas& atlas) {
         FlushSprites(dc);
         dc->PopAxisAlignedClip();
     }
+
+    // 3b. Snow on window tops, and the snowballs and snowmen standing in the drift.
+    for (auto& ledge : ledges_) DrawLedge(dc, *ledge);
+    balls_.Draw(dc, geo_.dpiScale);
 
     // Without accumulation the nearer flakes pass in front of the props, and
     // still behind the ground line.

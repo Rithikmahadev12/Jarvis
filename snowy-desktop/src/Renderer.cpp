@@ -2,6 +2,7 @@
 
 #include <d3d11_4.h>
 #include <dcomp.h>
+#include <dwmapi.h>
 #include <dxgi1_3.h>
 
 #include <cstdio>
@@ -23,6 +24,58 @@ struct MonitorRenderer::Devices {
         if (waitable) CloseHandle(waitable);
     }
 };
+
+namespace {
+
+// Ordinary windows whose top edge shows on this monitor: snow settles on them.
+struct LedgeScan {
+    RECT monitor;
+    LONG groundY;
+    std::vector<LedgeWindow>* out;
+};
+
+BOOL CALLBACK ScanLedgeWindow(HWND hwnd, LPARAM param) {
+    LedgeScan& scan = *reinterpret_cast<LedgeScan*>(param);
+    if (scan.out->size() >= 12) return FALSE;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return TRUE;
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) return TRUE;
+    if ((style & WS_CAPTION) != WS_CAPTION && !(style & WS_THICKFRAME)) return TRUE;
+    if (IsShellWindow(hwnd) || IsOverlay(hwnd)) return TRUE;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) return TRUE;
+
+    RECT r{};
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) && !GetWindowRect(hwnd, &r))
+        return TRUE;
+    const RECT& m = scan.monitor;
+    if (r.right - r.left < 140 || r.bottom - r.top < 60) return TRUE;
+    // Full screen, or a window whose top edge is off the screen or down in the taskbar: no ledge.
+    if (r.left <= m.left + 2 && r.right >= m.right - 2 && r.top <= m.top + 2) return TRUE;
+    if (r.top < m.top + 16 || r.top > m.top + scan.groundY - 48) return TRUE;
+    const LONG left = std::max(r.left, m.left), right = std::min(r.right, m.right);
+    if (right - left < 100) return TRUE;
+
+    // The top edge has to be in sight: the window itself under most of three points along it.
+    const LONG w = right - left, y = r.top + 6;
+    int seen = 0;
+    for (LONG x : {left + w / 5, left + w / 2, left + 4 * w / 5}) {
+        const HWND under = WindowFromPoint(POINT{x, y});
+        if (under && GetAncestor(under, GA_ROOT) == hwnd) ++seen;
+    }
+    if (seen < 2) return TRUE;
+
+    LedgeWindow lw;
+    lw.id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
+    lw.left = static_cast<float>(left - m.left);
+    lw.top = static_cast<float>(r.top - m.top);
+    lw.right = static_cast<float>(right - m.left);
+    scan.out->push_back(lw);
+    return TRUE;
+}
+
+}  // namespace
 
 namespace {
 
@@ -551,6 +604,7 @@ CursorState MonitorRenderer::ReadCursor(double now) {
         if (under && !IsShellWindow(GetAncestor(under, GA_ROOT))) return c;
     }
     c.valid = true;
+    c.grab = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
     c.x = static_cast<float>(p.x - r.left);
     c.y = static_cast<float>(p.y - r.top);
     c.vx = cursorVx_;
@@ -597,6 +651,16 @@ HRESULT MonitorRenderer::RenderFrame() {
     double now = QpcSeconds();
     float dt = FrameDelta(now);
     scene_->Update(dt, now - clockOrigin_, ReadCursor(now));
+    // Window tops collect snow, a few times a second (not behind windows: they would cover it).
+    if (now >= nextLedgeProbe_) {
+        nextLedgeProbe_ = now + 0.06;
+        std::vector<LedgeWindow> ledges;
+        if (!settings_.behindWindows) {
+            LedgeScan scan{target_.rect, static_cast<LONG>(target_.groundY), &ledges};
+            EnumWindows(ScanLedgeWindow, reinterpret_cast<LPARAM>(&scan));
+        }
+        scene_->SetLedges(ledges);
+    }
     // Window changes ask for a look soon (at most ten times a second while they
     // keep coming); otherwise a routine check now and then.
     const bool soon = coverSoon_.load(std::memory_order_relaxed) && now - lastCoverProbe_ >= 0.1;
