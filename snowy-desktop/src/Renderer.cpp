@@ -3,6 +3,7 @@
 #include <d3d11_4.h>
 #include <dcomp.h>
 #include <dwmapi.h>
+#include "Diag.h"
 #include <dxgi1_3.h>
 
 #include <cstdio>
@@ -32,46 +33,66 @@ struct LedgeScan {
     RECT monitor;
     LONG groundY;
     std::vector<LedgeWindow>* out;
+    std::vector<RECT> above;  // the windows seen so far, front to back: they hide what is behind them
+    std::wstring* log;        // one line per window, for troubleshooting
 };
+
+bool HiddenBy(const std::vector<RECT>& above, LONG x, LONG y) {
+    for (const RECT& a : above)
+        if (x >= a.left && x < a.right && y >= a.top && y < a.bottom) return true;
+    return false;
+}
 
 BOOL CALLBACK ScanLedgeWindow(HWND hwnd, LPARAM param) {
     LedgeScan& scan = *reinterpret_cast<LedgeScan*>(param);
-    if (scan.out->size() >= 12) return FALSE;
-    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return TRUE;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return TRUE;
     const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if (ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT)) return TRUE;
-    if ((style & WS_CAPTION) != WS_CAPTION && !(style & WS_THICKFRAME)) return TRUE;
+    if (ex & WS_EX_TRANSPARENT) return TRUE;  // click-through: other overlays
     if (IsShellWindow(hwnd) || IsOverlay(hwnd)) return TRUE;
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0) return TRUE;
-
     RECT r{};
     if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) && !GetWindowRect(hwnd, &r))
         return TRUE;
     const RECT& m = scan.monitor;
-    if (r.right - r.left < 140 || r.bottom - r.top < 60) return TRUE;
-    // Full screen, or a window whose top edge is off the screen or down in the taskbar: no ledge.
-    if (r.left <= m.left + 2 && r.right >= m.right - 2 && r.top <= m.top + 2) return TRUE;
-    if (r.top < m.top + 16 || r.top > m.top + scan.groundY - 48) return TRUE;
-    const LONG left = std::max(r.left, m.left), right = std::min(r.right, m.right);
-    if (right - left < 100) return TRUE;
+    if (r.right <= m.left || r.left >= m.right || r.bottom <= m.top || r.top >= m.bottom) return TRUE;
+    if (r.right - r.left < 8 || r.bottom - r.top < 8) return TRUE;
 
-    // The top edge has to be in sight: the window itself under most of three points along it.
-    const LONG w = right - left, y = r.top + 6;
-    int seen = 0;
-    for (LONG x : {left + w / 5, left + w / 2, left + 4 * w / 5}) {
-        const HWND under = WindowFromPoint(POINT{x, y});
-        if (under && GetAncestor(under, GA_ROOT) == hwnd) ++seen;
-    }
-    if (seen < 2) return TRUE;
-
+    const wchar_t* verdict = L"ledge";
     LedgeWindow lw;
-    lw.id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
-    lw.left = static_cast<float>(left - m.left);
-    lw.top = static_cast<float>(r.top - m.top);
-    lw.right = static_cast<float>(right - m.left);
-    scan.out->push_back(lw);
+    const LONG left = std::max(r.left, m.left), right = std::min(r.right, m.right);
+    const LONG w = right - left, y = r.top + 6;
+    if (IsZoomed(hwnd)) verdict = L"maximized";
+    else if (ex & WS_EX_TOOLWINDOW) verdict = L"tool window";
+    else if ((style & WS_CAPTION) != WS_CAPTION && !(style & WS_THICKFRAME)) verdict = L"no title bar";
+    else if (r.right - r.left < 140 || r.bottom - r.top < 60) verdict = L"too small";
+    else if (r.left <= m.left + 2 && r.right >= m.right - 2 && r.top <= m.top + 2) verdict = L"full screen";
+    else if (r.top < m.top + 8) verdict = L"top edge at the screen top";
+    else if (r.top > m.top + scan.groundY - 48) verdict = L"top edge too low";
+    else if (w < 100) verdict = L"too narrow on this screen";
+    else if (scan.out->size() >= 12) verdict = L"too many windows";
+    else {
+        int seen = 0;
+        for (LONG x : {left + w / 5, left + w / 2, left + 4 * w / 5})
+            if (!HiddenBy(scan.above, x, y)) ++seen;
+        if (seen < 2) verdict = L"top edge covered by another window";
+    }
+    if (scan.log) {
+        wchar_t cls[48] = L"?";
+        GetClassNameW(hwnd, cls, 48);
+        wchar_t line[200];
+        swprintf(line, 200, L"%-34s %6ld %6ld %6ld %6ld  %s\n", cls, r.left, r.top, r.right, r.bottom, verdict);
+        *scan.log += line;
+    }
+    if (wcscmp(verdict, L"ledge") == 0) {
+        lw.id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
+        lw.left = static_cast<float>(left - m.left);
+        lw.top = static_cast<float>(r.top - m.top);
+        lw.right = static_cast<float>(right - m.left);
+        scan.out->push_back(lw);
+    }
+    scan.above.push_back(r);
     return TRUE;
 }
 
@@ -655,11 +676,21 @@ HRESULT MonitorRenderer::RenderFrame() {
     if (now >= nextLedgeProbe_) {
         nextLedgeProbe_ = now + 0.06;
         std::vector<LedgeWindow> ledges;
+        std::wstring log;
         if (!settings_.behindWindows) {
-            LedgeScan scan{target_.rect, static_cast<LONG>(target_.groundY), &ledges};
+            LedgeScan scan{target_.rect, static_cast<LONG>(target_.groundY), &ledges, {}, &log};
             EnumWindows(ScanLedgeWindow, reinterpret_cast<LPARAM>(&scan));
+        } else {
+            log = L"behind windows mode: window tops stay clear\n";
         }
         scene_->SetLedges(ledges);
+        if (now >= nextLedgeLog_) {
+            nextLedgeLog_ = now + 3.0;
+            wchar_t head[160];
+            swprintf(head, 160, L"monitor %ld,%ld,%ld,%ld  ground %ld  ledges %zu\n", target_.rect.left, target_.rect.top,
+                     target_.rect.right, target_.rect.bottom, static_cast<long>(target_.groundY), ledges.size());
+            diag::WriteText(L"snowy-windows.txt", std::wstring(head) + log);
+        }
     }
     // Window changes ask for a look soon (at most ten times a second while they
     // keep coming); otherwise a routine check now and then.

@@ -14,3 +14,9 @@ Added to the real Snowy Desktop in this copy:
 - Hold Ctrl and sweep the pointer through the drift to scoop a snowball. Keep Ctrl held and the ball follows
   the pointer and grows as it rolls along the snow. Let go and it drops. Drop a ball on a bigger one to stack
   it. Three stacked, biggest at the bottom, make a snowman.
+
+If the snow's ground line sits above (or below) your taskbar: make the file
+`%LOCALAPPDATA%\jarvis-cat\snowy-ground.txt` containing one whole number, the px to move the line down
+(negative moves it up), for example `40`. Turn the snow off and on to apply it. The measurements it started from
+are written to `snowy-ground.log` in the same folder, and `snowy-windows.txt` lists every window and why it
+did or didn't get snow on top.

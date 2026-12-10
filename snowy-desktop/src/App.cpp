@@ -1,5 +1,6 @@
 #include "App.h"
 
+#include "Diag.h"
 #include "Lights.h"
 #include "LightsHud.h"
 #include "SettingsWindow.h"
@@ -1364,6 +1365,7 @@ std::vector<MonitorTarget> App::EnumerateMonitors() const {
     }
 
     std::vector<MonitorTarget> out;
+    std::wstring groundLog;
     for (Mon& m : mons) {
         if (!settings_.allMonitors && !m.t.primary) continue;
         MonitorTarget t = m.t;
@@ -1379,6 +1381,24 @@ std::vector<MonitorTarget> App::EnumerateMonitors() const {
                 if (bottomDocked) ground = r.top - t.rect.top;
             }
             if (ground < 0) ground = m.work.bottom - t.rect.top;  // taskbar elsewhere: other appbars or the edge
+            // The taskbar's window can reach higher than the bar you see; the work area stops at what shows.
+            const int workGround = m.work.bottom - t.rect.top;
+            if (workGround > ground && workGround <= h) ground = workGround;
+        }
+        const int groundBefore = ground;
+        // %LOCALAPPDATA%\jarvis-cat\snowy-ground.txt: a whole number of px to move the snow's ground line down
+        // (or up, if negative), for a taskbar this program measures wrong.
+        ground += Clamp(diag::ReadInt(L"snowy-ground.txt", 0), -400, 400);
+        {
+            wchar_t line[260];
+            swprintf(line, 260, L"monitor %ld,%ld,%ld,%ld  work bottom %ld  autohide %d  ground %d (before tweak %d)\n",
+                     t.rect.left, t.rect.top, t.rect.right, t.rect.bottom, m.work.bottom, autoHide ? 1 : 0, ground,
+                     groundBefore);
+            groundLog += line;
+            for (const auto& [mon, r] : bars) {
+                swprintf(line, 260, L"  taskbar %ld,%ld,%ld,%ld\n", r.left, r.top, r.right, r.bottom);
+                groundLog += line;
+            }
         }
         t.groundY = Clamp(ground, h / 2, h);
         t.autoHideGround = autoHide;
@@ -1386,6 +1406,8 @@ std::vector<MonitorTarget> App::EnumerateMonitors() const {
         t.primaryCadence = std::fabs(t.refreshHz - primaryHz) < 0.5f;
         out.push_back(t);
     }
+
+    diag::WriteText(L"snowy-ground.log", groundLog);
 
     // Drifts continue across monitors that sit side by side at the same level.
     for (MonitorTarget& a : out) {
