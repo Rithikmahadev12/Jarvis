@@ -568,6 +568,14 @@ async function pollLoop(account) {
           console.log(`[WA-POLLER] ${userKey}: routing to account "${freshAccount.userKey}" by API key.`);
         }
 
+        // Remember where the owner lives on WhatsApp so scheduled jobs (e.g. the revamp
+        // GitHub Action) can message them. Set once; WHATSAPP_USER_ID in env overrides it.
+        if (freshAccount.role === "owner" && replyTo && !freshAccount.whatsappUserId) {
+          if (Manager.setUserId(freshAccount.userKey, replyTo)) {
+            console.log(`[WA-POLLER] Saved owner WhatsApp id for ${freshAccount.userKey}.`);
+          }
+        }
+
         const welcome = SetupFlow.getWelcomeIfNew(freshAccount);
         if (welcome) {
           await Sender.sendText(whatsappApiKey, welcome, replyTo)
