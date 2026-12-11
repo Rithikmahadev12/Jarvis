@@ -20,11 +20,21 @@ function ownerKey() {
   } catch { return ""; }
 }
 
+// The Agent API requires a "to" on every send. sendText reads WHATSAPP_USER_ID
+// (format user:<id>, or just the id). Without it every call is a guaranteed 400.
+function ownerRecipient() {
+  return String(process.env.WHATSAPP_USER_ID || "").trim();
+}
+
 async function notifyOwner(text) {
   const key = ownerKey();
   if (!key) {
     console.warn("[REVAMP-NOTIFY] No WhatsApp owner key available — message not sent:\n" + text);
     return { sent: false, reason: "no_key" };
+  }
+  if (!ownerRecipient()) {
+    console.warn("[REVAMP-NOTIFY] WHATSAPP_USER_ID is not set — the WhatsApp API needs a recipient, so this message was not sent:\n" + text);
+    return { sent: false, reason: "no_recipient" };
   }
   try {
     const Sender = require("./whatsapp-send");
@@ -36,4 +46,4 @@ async function notifyOwner(text) {
   }
 }
 
-module.exports = { notifyOwner, ownerKey };
+module.exports = { notifyOwner, ownerKey, ownerRecipient };
