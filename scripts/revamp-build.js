@@ -80,8 +80,8 @@ async function main() {
     throw err;
   }
   const sender = await Config.resolveSender();
-  if (!sender.email && !sender.phone) {
-    const msg = "Website revamp stopped: Jarvis has no email inbox or phone number to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.";
+  if (!sender.email) {
+    const msg = "Website revamp stopped: Jarvis has no reply email to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.";
     await notifyOwner(msg);
     const err = new Error(msg);
     err.alreadyNotified = true;
