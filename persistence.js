@@ -135,6 +135,10 @@ async function listRemoteFiles(prefix = "") {
 // ── SYNC STATE ────────────────────────────────────────────────
 const _lastSynced = new Map(); // relPath → sha256 of what we last wrote
 let _pullOk = false;
+// After a targeted pullOnly(), flush() may ONLY push the files that were pulled.
+// Otherwise a file some module creates fresh on this machine (a default settings.json,
+// say) would overwrite the real copy in B2. null = push everything (normal pullAll mode).
+let _pushAllowlist = null;
 
 // ── PULL: B2 → local disk (bandwidth-aware) ───────────────────
 // Strategy:
@@ -207,6 +211,7 @@ async function pullAll() {
       }
 
       _pullOk = true;
+      _pushAllowlist = null;
       const parts = [];
       if (restored)       parts.push(`${restored} restored`);
       if (alreadyCurrent) parts.push(`${alreadyCurrent} already current (skipped download)`);
@@ -236,6 +241,88 @@ async function pullAll() {
   );
 }
 
+// ── PULL (targeted): B2 → local disk, ONLY the named files ────
+// For short-lived jobs (GitHub Actions) that start on an empty disk and only
+// need a handful of files. One LIST request (Class C), then one GET per file
+// that exists in B2 — no HEAD requests, no downloading the other ~120 files.
+//
+// Safety:
+//   • a file that fails to download is EXCLUDED from later pushes, so a fresh
+//     local copy can never overwrite the full one still sitting in B2
+//   • flush() only pushes the files named here (see _pushAllowlist)
+//   • a file that simply doesn't exist in B2 yet may be created and pushed
+//
+// Returns { ok, restored[], current[], missing[], failed[] }.
+async function pullOnly(keys) {
+  const wanted = [...new Set((keys || []).map(String))].filter(k => k && !shouldSkip(k));
+  const result = { ok: false, restored: [], current: [], missing: [], failed: [] };
+
+  if (!isConfigured()) {
+    console.log(
+      "[MEMORY-SYNC] B2_ENDPOINT / B2_BUCKET / B2_KEY_ID / B2_APP_KEY " +
+      "not set — running LOCAL-ONLY (targeted pull skipped)."
+    );
+    return result;
+  }
+
+  const MAX_ATTEMPTS = 2;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      console.log(`[MEMORY-SYNC] Targeted pull of ${wanted.length} file(s) from B2 (try ${attempt}/${MAX_ATTEMPTS})...`);
+      const remote = new Map((await listRemoteFiles()).map(f => [f.key, f.etag]));
+      const restored = [], current = [], missing = [], failed = [];
+
+      for (const key of wanted) {
+        if (!remote.has(key)) { missing.push(key); continue; }
+        const fullPath = path.join(DATA_DIR, key);
+
+        if (fs.existsSync(fullPath)) {
+          try {
+            const localBuf = fs.readFileSync(fullPath);
+            const localMD5 = crypto.createHash("md5").update(localBuf).digest("hex");
+            if (remote.get(key) && remote.get(key) === localMD5) {
+              _lastSynced.set(key, hashOf(localBuf));
+              current.push(key);
+              continue;
+            }
+          } catch { /* unreadable local copy — fall through and download */ }
+        }
+
+        try {
+          const res    = await client().send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+          const buffer = await streamToBuffer(res.Body);
+          fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+          fs.writeFileSync(fullPath, buffer);
+          _lastSynced.set(key, hashOf(buffer));
+          restored.push(key);
+        } catch (e) {
+          console.warn(`[MEMORY-SYNC] Failed to restore ${key}: ${e.message}`);
+          failed.push(key);
+        }
+      }
+
+      _pushAllowlist = new Set(wanted.filter(k => !failed.includes(k)));
+      _pullOk = true; // the bucket was reachable; failed files are excluded from pushes above
+
+      const parts = [];
+      if (restored.length) parts.push(`${restored.length} restored`);
+      if (current.length)  parts.push(`${current.length} already current`);
+      if (missing.length)  parts.push(`${missing.length} not in B2 yet (${missing.join(", ")})`);
+      if (failed.length)   parts.push(`${failed.length} failed (${failed.join(", ")}) — will NOT be pushed this run`);
+      console.log(`[MEMORY-SYNC] Targeted pull done — ${parts.join(", ") || "nothing to do"}.`);
+
+      Object.assign(result, { ok: failed.length === 0, restored, current, missing, failed });
+      return result;
+    } catch (e) {
+      console.warn(`[MEMORY-SYNC] Targeted pull failed (try ${attempt}/${MAX_ATTEMPTS}): ${e.message}`);
+      if (attempt < MAX_ATTEMPTS) await new Promise(r => setTimeout(r, 10_000));
+    }
+  }
+
+  console.error("[MEMORY-SYNC] Targeted pull could NOT reach B2. Pushing stays DISABLED this run.");
+  return result;
+}
+
 // ── PUSH: local disk → B2 (unchanged from original) ──────────
 async function flush() {
   if (!isConfigured()) return 0;
@@ -246,6 +333,7 @@ async function flush() {
 
   for (const fullPath of files) {
     const relPath = path.relative(DATA_DIR, fullPath).split(path.sep).join("/");
+    if (_pushAllowlist && !_pushAllowlist.has(relPath)) continue;
     let buffer;
     try { buffer = fs.readFileSync(fullPath); } catch { continue; }
 
@@ -403,7 +491,7 @@ async function restoreSecrets(destDir) {
 }
 
 module.exports = {
-  pullAll, flush, startAutoSync, isConfigured,
+  pullAll, pullOnly, flush, startAutoSync, isConfigured,
   getJSON, putJSON, deleteRemote, listKeys,
   putSecret, restoreSecrets, encryptionReady,
 };

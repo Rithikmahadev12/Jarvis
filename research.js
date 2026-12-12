@@ -382,15 +382,17 @@ async function searchHackerNews(name) {
 // ═══════════════════════════════════════════════════════════════
 const FIRECRAWL_KEY = process.env.FIRECRAWL_API_KEY;
 const FIRECRAWL_BASE = "https://api.firecrawl.dev/v1";
+// /v1/search was removed by Firecrawl (HTTP 410 ENDPOINT_REMOVED) — search uses v2.
+const FIRECRAWL_V2_BASE = "https://api.firecrawl.dev/v2";
 
 function hasFirecrawl() {
   return !!FIRECRAWL_KEY;
 }
 
-async function firecrawlRequest(endpoint, body, timeoutMs = 15000) {
+async function firecrawlRequest(endpoint, body, timeoutMs = 15000, base = FIRECRAWL_BASE) {
   if (!FIRECRAWL_KEY) return null;
   try {
-    const res = await fetch(`${FIRECRAWL_BASE}/${endpoint}`, {
+    const res = await fetch(`${base}/${endpoint}`, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${FIRECRAWL_KEY}`,
@@ -420,7 +422,7 @@ async function firecrawlSearch(query, opts = {}) {
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  const data = await firecrawlRequest("search", { query, limit });
+  const data = await firecrawlRequest("search", { query, limit, sources: ["web"] }, 15000, FIRECRAWL_V2_BASE);
   if (!data || data.success === false) return null;
 
   const items = data.data?.web || data.data || [];

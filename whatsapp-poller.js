@@ -52,6 +52,11 @@ function getRevamp() {
   if (!_Revamp) _Revamp = require("./revamp");
   return _Revamp;
 }
+let _RevampCall = null;
+function getRevampCall() {
+  if (!_RevampCall) _RevampCall = require("./revamp-call");
+  return _RevampCall;
+}
 let _EarnBrain = null;
 function getEarnBrain() {
   if (!_EarnBrain) _EarnBrain = require("./earn-brain");
@@ -350,11 +355,25 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   // revamp-build Action sends. Returns null when it isn't one, so every
   // other flow (Earn approvals, normal chat) is untouched.
   if (role === "owner" && text) {
+    // "yes a3f9" answering "want me to call them?" must win over preview approval
+    try {
+      const decision = await require("./revamp-replies").processCallDecision(text);
+      if (decision) return decision;
+    } catch (e) {
+      console.warn("[REVAMP-REPLIES] Call decision failed:", e.message);
+    }
     try {
       const revampReply = await getRevamp().processOwnerApproval(text);
       if (revampReply) return revampReply;
     } catch (e) {
       console.warn("[REVAMP] Approval handling failed:", e.message);
+    }
+    // "call a3f9 +15125550100" — call a business that replied with questions (revamp-call.js)
+    try {
+      const callReply = await getRevampCall().processOwnerCall(text);
+      if (callReply) return callReply;
+    } catch (e) {
+      console.warn("[REVAMP-CALL] Call handling failed:", e.message);
     }
   }
 
@@ -372,6 +391,13 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   if (role === "owner" && text) {
     const cmd = await handleOwnerCommand(text, account, photoBase64);
     if (cmd) return cmd;
+  }
+
+  // A website approval code that matched nothing must not fall through to chat
+  // ("yes 166e" got answered as a maths question).
+  const approval = role === "owner" && String(text || "").trim().match(/^(yes|no)\s+([0-9a-f]{4})[.!]?$/i);
+  if (approval) {
+    return `I couldn't load a waiting preview with code ${approval[2].toLowerCase()}, so nothing was sent. Either it was already answered, or I couldn't read it from storage (check the Render log and your Backblaze caps), then try again.`;
   }
 
   // ── 3. PERSONALITY LAYER ──────────────────────────────────────
@@ -566,6 +592,14 @@ async function pollLoop(account) {
         }
         if (freshAccount.userKey !== userKey) {
           console.log(`[WA-POLLER] ${userKey}: routing to account "${freshAccount.userKey}" by API key.`);
+        }
+
+        // Remember where the owner lives on WhatsApp so scheduled jobs (e.g. the revamp
+        // GitHub Action) can message them. Set once; WHATSAPP_USER_ID in env overrides it.
+        if (freshAccount.role === "owner" && replyTo && !freshAccount.whatsappUserId) {
+          if (Manager.setUserId(freshAccount.userKey, replyTo)) {
+            console.log(`[WA-POLLER] Saved owner WhatsApp id for ${freshAccount.userKey}.`);
+          }
         }
 
         const welcome = SetupFlow.getWelcomeIfNew(freshAccount);

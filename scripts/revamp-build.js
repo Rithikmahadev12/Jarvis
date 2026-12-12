@@ -19,6 +19,28 @@ const { notifyOwner } = require("../revamp-notify");
 
 const log = (m) => console.log(`[REVAMP-BUILD] ${m}`);
 
+// The only B2 data files this job reads. Pulling just these (instead of the whole
+// bucket) keeps each run to a handful of downloads.
+const PULL_FILES = [
+  "whatsapp-accounts.json",   // owner WhatsApp id for notifications
+  "agentmail-inboxes.json",   // reply inbox (resolveSender)
+  "agentphone-state.json",    // reply phone number (resolveSender)
+  "outreach-contacted.json",  // never pitch the same business twice
+  "outreach-optout.json",     // do-not-contact list
+  "outreach-queue.json",      // businesses already queued
+];
+
+// CLI overrides for manual runs: --city "Austin, TX" --industry electrician --count 3
+// (also accepts --city=Austin). Env vars still work and are the fallback.
+function cliArg(name) {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === `--${name}`) return String(argv[i + 1] ?? "").trim();
+    if (argv[i].startsWith(`--${name}=`)) return argv[i].slice(name.length + 3).trim();
+  }
+  return "";
+}
+
 function knownFn() {
   try {
     const O = require("../outreach-agent");
@@ -28,13 +50,17 @@ function knownFn() {
 }
 
 async function main() {
-  await Persistence.pullAll();
+  const pull = await Persistence.pullOnly(PULL_FILES);
+  if (pull.failed.length) {
+    log(`WARNING: could not restore ${pull.failed.join(", ")} from B2 (bandwidth cap?). The contacted / opt-out check may be incomplete this run.`);
+  }
   const c = Config.cfg();
-  const industry = Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
-  const city = Config.str("REVAMP_CITY", c.defaultCity);
+  const industry = cliArg("industry") || Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
+  const city = cliArg("city") || Config.str("REVAMP_CITY", c.defaultCity);
   const scheduled = Config.str("REVAMP_TRIGGER") === "schedule";
   // Scheduled runs build a small batch (REVAMP_AUTO_COUNT, default 3); commands use the normal batch size.
-  const count = Math.min(Config.num("REVAMP_COUNT", scheduled ? Config.num("REVAMP_AUTO_COUNT", 3) : c.batchSize), c.maxPerRun);
+  const cliCount = Number(cliArg("count"));
+  const count = Math.min(Number.isFinite(cliCount) && cliCount > 0 ? cliCount : Config.num("REVAMP_COUNT", scheduled ? Config.num("REVAMP_AUTO_COUNT", 3) : c.batchSize), c.maxPerRun);
 
   if (scheduled) {
     // Don't pile up previews you haven't answered yet (default: stop at 5 waiting). No WhatsApp spam, just a log line.
@@ -47,13 +73,19 @@ async function main() {
   }
 
   if (!city) {
-    await notifyOwner("Website revamp couldn't start: no city given. Say which city to search, or set REVAMP_DEFAULT_CITY.");
-    throw new Error("No city.");
+    const msg = "Website revamp couldn't start: no city given. Pass --city \"Austin, TX\", set REVAMP_CITY, or set REVAMP_DEFAULT_CITY.";
+    await notifyOwner(msg);
+    const err = new Error(msg);
+    err.alreadyNotified = true;   // the fatal handler below must not ping a second time
+    throw err;
   }
   const sender = await Config.resolveSender();
-  if (!sender.email && !sender.phone) {
-    await notifyOwner("Website revamp stopped: Jarvis has no email inbox or phone number to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.");
-    throw new Error("No reply channel.");
+  if (!sender.email) {
+    const msg = "Website revamp stopped: Jarvis has no reply email to put in the message, so a business couldn't reply. Check AGENTMAIL_API_KEY or set REVAMP_SENDER_EMAIL.";
+    await notifyOwner(msg);
+    const err = new Error(msg);
+    err.alreadyNotified = true;
+    throw err;
   }
 
   log(`Searching "${industry}" in "${city}" for up to ${count} prospect(s)…`);
@@ -122,6 +154,6 @@ async function main() {
 
 main().catch(async (e) => {
   console.error("[REVAMP-BUILD] Fatal:", e.message);
-  await notifyOwner(`Website revamp build failed: ${String(e.message).slice(0, 300)}`);
+  if (!e.alreadyNotified) await notifyOwner(`Website revamp build failed: ${String(e.message).slice(0, 300)}`);
   process.exit(1);
 });

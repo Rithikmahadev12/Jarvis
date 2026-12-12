@@ -104,13 +104,22 @@ function parseJsonLd(html) {
   return out;
 }
 
+// Widget titles and error pages that must never be treated as a business name.
+const JUNK_NAME = /^(chat|live chat|re ?captcha|captcha|home|home ?page|welcome|contact( us)?|menu|search|log ?in|sign ?in|just a moment.*|attention required.*|access denied|forbidden|page not found|404.*|untitled|loading.*)$/i;
+function pickName(...candidates) {
+  return candidates.map(c => decodeEntities(c).replace(/\s+/g, " ").trim()).find(c => c && !JUNK_NAME.test(c)) || "";
+}
+
 function extractContact(html) {
   const h = String(html || "");
   const ld = parseJsonLd(h).find(n => /LocalBusiness|Electrician|HomeAndConstructionBusiness|Organization|Store|ProfessionalService/i.test(JSON.stringify(n["@type"] || "")));
-  let name = ld && typeof ld.name === "string" ? ld.name : "";
-  if (!name) { const m = h.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) || h.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:site_name["']/i); if (m) name = m[1]; }
-  if (!name) { const t = h.match(/<title[^>]*>([^<]+)<\/title>/i); if (t) name = t[1].split(/\s[|–—-]\s|:\s/)[0]; }
-  name = decodeEntities(name).replace(/\s+/g, " ").trim().slice(0, 120);
+  const og = h.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) || h.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:site_name["']/i);
+  const title = h.match(/<title[^>]*>([^<]+)<\/title>/i);
+  const name = pickName(
+    ld && typeof ld.name === "string" ? ld.name : "",
+    og ? og[1] : "",
+    title ? title[1].split(/\s[|–—-]\s|:\s/)[0] : "",
+  ).slice(0, 120);
 
   let phone = "";
   const tel = h.match(/href=["']tel:([^"']+)["']/i);

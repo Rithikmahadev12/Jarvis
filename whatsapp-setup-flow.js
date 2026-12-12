@@ -48,6 +48,17 @@ async function handleSetupFlow(apiKey, text) {
   }
 
   const config = loadConfig();
+
+  // The owner's own API key IS the proof of identity: never ask for a name, even if
+  // the accounts file was lost (fresh Render instance, failed restore from storage).
+  const ownerKeyEnv = String(process.env.WHATSAPP_OWNER_API_KEY || "").trim();
+  if (ownerKeyEnv && apiKey === ownerKeyEnv && config.owner?.username) {
+    awaitingName.delete(apiKey);
+    Manager.registerAccount({ name: config.owner.username, whatsappApiKey: apiKey, role: "owner" });
+    Manager.touchActive(Manager.toKey(config.owner.username)); // no "welcome, new user" message
+    return { handled: false };
+  }
+
   const ownerName = (config.owner?.username || "").toLowerCase().trim();
 
   // ── step 1: first-ever message on a key we don't know ────────

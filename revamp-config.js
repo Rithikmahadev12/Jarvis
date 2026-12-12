@@ -79,8 +79,8 @@ function nextVercelEnvName() {
 
 // ── SENDER IDENTITY ──────────────────────────────────────────────
 // Email: the AgentMail "business-outreach" inbox Jarvis already uses.
-// Phone: REVAMP_CONTACT_PHONE, else the AgentPhone number Jarvis owns
-//        (data/agentphone-state.json). If neither exists the phone
+// Phone: REVAMP_CONTACT_PHONE, else BLAND_FROM_NUMBER (the Bland number), else the
+//        AgentPhone number Jarvis owns (data/agentphone-state.json). If neither exists the phone
 //        line is simply left out of the message.
 function agentPhoneNumber() {
   try {
@@ -97,14 +97,19 @@ async function resolveSender() {
   if (!email) {
     try {
       const AgentMail = require("./agent-mail");
-      if (AgentMail.isConfigured()) {
+      if (!AgentMail.isConfigured()) {
+        console.warn("[REVAMP-CONFIG] AGENTMAIL_API_KEY is not set in this environment, so no reply inbox was looked up.");
+      } else {
         const inbox = await AgentMail.getOrCreateInbox("business-outreach", { displayName: `${c.senderName} - Outreach` });
-        email = inbox && inbox.email ? inbox.email : "";
+        if (inbox && inbox.email) email = inbox.email;
+        else console.warn(`[REVAMP-CONFIG] AgentMail gave no inbox: ${(inbox && inbox.error) || "no address returned"}`);
       }
-    } catch { /* leave blank */ }
+    } catch (e) { console.warn(`[REVAMP-CONFIG] AgentMail lookup failed: ${e.message}`); }
   }
-  const phone = c.contactPhoneOverride || agentPhoneNumber();
-  return { name: c.senderName, email, phone };
+  // Phone: explicit override, then the Bland number (BLAND_FROM_NUMBER), then the AgentPhone number.
+  const blandNumber = String(process.env.BLAND_FROM_NUMBER || "").trim();
+  const phone = c.contactPhoneOverride || blandNumber || agentPhoneNumber();
+  return { name: c.senderName, email: email || "", phone };
 }
 
 // ── THE MESSAGE ──────────────────────────────────────────────────
@@ -112,10 +117,11 @@ async function resolveSender() {
 // when a phone number is offered.
 function buildMessage({ businessName, previewUrl, sender, prices }) {
   const p = prices || { hosted: cfg().priceHosted, transfer: cfg().priceTransfer };
-  const reach = [];
-  if (sender.email) reach.push(`reply to ${sender.email}`);
-  if (sender.phone) reach.push(`call ${sender.phone} (answered by Jarvis, my AI assistant)`);
-  const reachLine = reach.length ? `To take it, ${reach.join(" or ")}.` : "";
+  // No phone number is advertised. Replying by email is the only way in; the callback offer
+  // lets them hand over their own number, and it says up front that the call is from an AI.
+  const reachLine = sender.email
+    ? `To take it, reply to ${sender.email}. If you'd like to talk it through, reply with your number and Jarvis, my AI assistant, will call you to answer any questions.`
+    : "";
   const text = [
     "Hi there,",
     "",

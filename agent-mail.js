@@ -115,6 +115,12 @@ function sanitizeDisplayName(name) {
 
 async function getOrCreateInbox(label, { forceNew = false, displayName } = {}) {
   const key = String(label || "default").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  // Business outreach always uses one fixed inbox, so the message, the reply watcher,
+  // payment links and delivery can't drift apart. (AgentMail's inbox id is the address.)
+  if (key === "business-outreach" && !forceNew) {
+    const address = process.env.OUTREACH_INBOX || "elatedobject680@agentmail.to";
+    return { inbox_id: address, email: address, label: key, reused: true };
+  }
   const store = loadStore();
 
   if (!forceNew && store[key]?.inbox_id) {

@@ -133,6 +133,13 @@ async function approve({ query, decision }) {
 
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
+  // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
+  if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
+    const waiting = await awaiting();
+    if (!waiting.length) return "I don't see any waiting previews. If you expected some, I couldn't read them from storage.";
+    const done = await approveJobs(waiting, "no");
+    return `Deleted ${done.length} preview(s): ${done.map(j => `${j.business.name} (${j.id})`).join(", ")}. Nothing was sent.`;
+  }
   const p = parseApproval(text);
   if (!p) return null;
   let pending;
@@ -186,7 +193,7 @@ async function createPaymentLink({ businessName, tier = "hosted", emailIt = fals
           `Hi, here is the payment link for your new website (${tier === "transfer" ? "moved to your own Vercel account" : "hosted for you"}): one-time $${amount} in USDC on Solana.`,
           "", `Open in a Solana wallet (Phantom, Solflare, Backpack): ${link.uri}`,
           address ? `Or send exactly ${amount} USDC (Solana network) to ${address}` : "",
-          "", `Preview: ${job.previewUrl}`, "", `Questions? Reply to this email${sender.phone ? ` or call ${sender.phone} (answered by Jarvis, an AI assistant)` : ""}.`,
+          "", `Preview: ${job.previewUrl}`, "", `Questions? Reply to this email, or send me your number and Jarvis, my AI assistant, will call you.`,
           "", `Best, ${sender.name}`,
         ].filter(l => l !== null).join("\n");
         const r = await AgentMail.sendMessage(inbox.inbox_id, { to: job.business.email, subject: `Your website — payment link ($${amount})`, text });

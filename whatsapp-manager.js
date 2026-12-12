@@ -14,6 +14,7 @@
 //   - role (owner | user)
 //   - registeredAt, lastActiveAt
 //   - walletAddress   ← their Solana wallet (set after ensureUserWallet)
+//   - whatsappUserId  ← their WhatsApp id, learned from their first message (owner only)
 //   - earnEnabled     ← whether earn-brain is running for them
 //
 // All accounts live in data/whatsapp-accounts.json
@@ -126,6 +127,24 @@ function setWalletAddress(nameOrKey, address) {
 }
 
 /**
+ * Remember the WhatsApp id (the `from` of their incoming messages) for an account,
+ * so scheduled jobs that run outside a chat (GitHub Actions, reports) know where to
+ * deliver. Only writes when the value actually changes.
+ */
+function setUserId(nameOrKey, userId) {
+  const id = String(userId || "").trim();
+  if (!id) return false;
+  const accounts = load();
+  const key = toKey(nameOrKey);
+  if (!accounts[key]) return false;
+  if (accounts[key].whatsappUserId === id) return true;
+  accounts[key].whatsappUserId = id;
+  accounts[key].updatedAt = new Date().toISOString();
+  save(accounts);
+  return true;
+}
+
+/**
  * Update face image for a user.
  */
 function setFaceImage(nameOrKey, faceImageBase64) {
@@ -194,6 +213,7 @@ module.exports = {
   getAllAccounts,
   getOwnerAccount,
   setWalletAddress,
+  setUserId,
   setFaceImage,
   touchActive,
   removeAccount,

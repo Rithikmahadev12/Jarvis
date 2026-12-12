@@ -5937,6 +5937,7 @@ async function boot() {
   Trainer.startTrainingLoop(15 * 60 * 1000);
   OwnBrainTrainer.startOwnBrainTraining(10 * 60 * 1000);
   Persistence.startAutoSync();
+  require("./revamp-replies").startWatcher(); // tells the owner about business replies
 
   // Retry any voice-clone job that didn't finish yet (e.g. E2B_API_KEY
   // was only just added, or the sandbox hit a transient error) — see
