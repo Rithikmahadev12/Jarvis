@@ -46,6 +46,7 @@ jobs:
           SENDER_NAME:           ${{ secrets.SENDER_NAME }}
           REVAMP_SENDER_EMAIL:   ${{ secrets.REVAMP_SENDER_EMAIL }}
           REVAMP_CONTACT_PHONE:  ${{ secrets.REVAMP_CONTACT_PHONE }}
+          BLAND_FROM_NUMBER:  ${{ secrets.BLAND_FROM_NUMBER }}
         run: node scripts/revamp-send.js
 
       - name: Save form screenshots
