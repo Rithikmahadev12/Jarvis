@@ -81,6 +81,7 @@ jobs:
           SENDER_NAME:                ${{ secrets.SENDER_NAME }}
           REVAMP_SENDER_EMAIL:        ${{ secrets.REVAMP_SENDER_EMAIL }}
           REVAMP_CONTACT_PHONE:       ${{ secrets.REVAMP_CONTACT_PHONE }}
+          BLAND_FROM_NUMBER:  ${{ secrets.BLAND_FROM_NUMBER }}
           REVAMP_DEFAULT_INDUSTRY:    ${{ secrets.REVAMP_DEFAULT_INDUSTRY }}
           REVAMP_DEFAULT_CITY:        ${{ secrets.REVAMP_DEFAULT_CITY }}
           REVAMP_BATCH_SIZE:          ${{ secrets.REVAMP_BATCH_SIZE }}
