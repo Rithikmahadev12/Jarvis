@@ -19,6 +19,17 @@ const { notifyOwner } = require("../revamp-notify");
 
 const log = (m) => console.log(`[REVAMP-BUILD] ${m}`);
 
+// The only B2 data files this job reads. Pulling just these (instead of the whole
+// bucket) keeps each run to a handful of downloads.
+const PULL_FILES = [
+  "whatsapp-accounts.json",   // owner WhatsApp id for notifications
+  "agentmail-inboxes.json",   // reply inbox (resolveSender)
+  "agentphone-state.json",    // reply phone number (resolveSender)
+  "outreach-contacted.json",  // never pitch the same business twice
+  "outreach-optout.json",     // do-not-contact list
+  "outreach-queue.json",      // businesses already queued
+];
+
 // CLI overrides for manual runs: --city "Austin, TX" --industry electrician --count 3
 // (also accepts --city=Austin). Env vars still work and are the fallback.
 function cliArg(name) {
@@ -39,7 +50,10 @@ function knownFn() {
 }
 
 async function main() {
-  await Persistence.pullAll();
+  const pull = await Persistence.pullOnly(PULL_FILES);
+  if (pull.failed.length) {
+    log(`WARNING: could not restore ${pull.failed.join(", ")} from B2 (bandwidth cap?). The contacted / opt-out check may be incomplete this run.`);
+  }
   const c = Config.cfg();
   const industry = cliArg("industry") || Config.str("REVAMP_INDUSTRY", c.defaultIndustry);
   const city = cliArg("city") || Config.str("REVAMP_CITY", c.defaultCity);
