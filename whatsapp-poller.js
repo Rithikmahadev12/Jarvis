@@ -52,6 +52,11 @@ function getRevamp() {
   if (!_Revamp) _Revamp = require("./revamp");
   return _Revamp;
 }
+let _RevampCall = null;
+function getRevampCall() {
+  if (!_RevampCall) _RevampCall = require("./revamp-call");
+  return _RevampCall;
+}
 let _EarnBrain = null;
 function getEarnBrain() {
   if (!_EarnBrain) _EarnBrain = require("./earn-brain");
@@ -355,6 +360,13 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
       if (revampReply) return revampReply;
     } catch (e) {
       console.warn("[REVAMP] Approval handling failed:", e.message);
+    }
+    // "call a3f9 +15125550100" — call a business that replied with questions (revamp-call.js)
+    try {
+      const callReply = await getRevampCall().processOwnerCall(text);
+      if (callReply) return callReply;
+    } catch (e) {
+      console.warn("[REVAMP-CALL] Call handling failed:", e.message);
     }
   }
 
