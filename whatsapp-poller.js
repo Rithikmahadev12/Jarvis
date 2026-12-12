@@ -355,6 +355,13 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   // revamp-build Action sends. Returns null when it isn't one, so every
   // other flow (Earn approvals, normal chat) is untouched.
   if (role === "owner" && text) {
+    // "yes a3f9" answering "want me to call them?" must win over preview approval
+    try {
+      const decision = await require("./revamp-replies").processCallDecision(text);
+      if (decision) return decision;
+    } catch (e) {
+      console.warn("[REVAMP-REPLIES] Call decision failed:", e.message);
+    }
     try {
       const revampReply = await getRevamp().processOwnerApproval(text);
       if (revampReply) return revampReply;
