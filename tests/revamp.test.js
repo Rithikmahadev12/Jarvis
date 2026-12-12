@@ -53,13 +53,15 @@ test("config: github token falls back across the three .env names", () => {
   assert.strictEqual(Config.githubToken(), "bounty");
   process.env.GITHUB_TOKEN = "gh"; assert.strictEqual(Config.githubToken(), "gh");
 });
-test("config: message mentions both prices, email, phone and the AI disclosure", () => {
+test("config: message mentions both prices, email, the callback offer and the AI disclosure", () => {
   const m = Config.buildMessage({ businessName: "Bright Electric", previewUrl: "https://x.vercel.app", sender: { name: "Jarvis", email: "j@agentmail.to", phone: "+1 555 010 0199" } });
   assert.match(m.text, /\$25/); assert.match(m.text, /\$20/); assert.match(m.text, /j@agentmail\.to/);
-  assert.match(m.text, /answered by Jarvis, my AI assistant/); assert.match(m.text, /https:\/\/x\.vercel\.app/);
+  assert.match(m.text, /reply with your number/); assert.match(m.text, /Jarvis, my AI assistant, will call you/);
+  assert.match(m.text, /https:\/\/x\.vercel\.app/);
   assert.match(m.text, /just say stop/);
-  const noPhone = Config.buildMessage({ businessName: "B", previewUrl: "u", sender: { name: "Jarvis", email: "j@a.to", phone: "" } });
-  assert.doesNotMatch(noPhone.text, /call /);
+  assert.doesNotMatch(m.text, /555 010 0199/);   // the sender's own number is never advertised
+  const noEmail = Config.buildMessage({ businessName: "B", previewUrl: "u", sender: { name: "Jarvis", email: "", phone: "+1 555 010 0199" } });
+  assert.doesNotMatch(noEmail.text, /call/);     // no way to reply, so no callback offer either
 });
 
 // ── SITE GENERATOR ───────────────────────────────────────────────
