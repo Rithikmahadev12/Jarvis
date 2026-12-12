@@ -133,6 +133,13 @@ async function approve({ query, decision }) {
 
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
+  // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
+  if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
+    const waiting = await awaiting();
+    if (!waiting.length) return "I don't see any waiting previews. If you expected some, I couldn't read them from storage.";
+    const done = await approveJobs(waiting, "no");
+    return `Deleted ${done.length} preview(s): ${done.map(j => `${j.business.name} (${j.id})`).join(", ")}. Nothing was sent.`;
+  }
   const p = parseApproval(text);
   if (!p) return null;
   let pending;
