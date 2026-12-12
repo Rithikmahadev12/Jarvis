@@ -186,7 +186,7 @@ async function createPaymentLink({ businessName, tier = "hosted", emailIt = fals
           `Hi, here is the payment link for your new website (${tier === "transfer" ? "moved to your own Vercel account" : "hosted for you"}): one-time $${amount} in USDC on Solana.`,
           "", `Open in a Solana wallet (Phantom, Solflare, Backpack): ${link.uri}`,
           address ? `Or send exactly ${amount} USDC (Solana network) to ${address}` : "",
-          "", `Preview: ${job.previewUrl}`, "", `Questions? Reply to this email${sender.phone ? ` or call ${sender.phone} (answered by Jarvis, an AI assistant)` : ""}.`,
+          "", `Preview: ${job.previewUrl}`, "", `Questions? Reply to this email, or send me your number and Jarvis, my AI assistant, will call you.`,
           "", `Best, ${sender.name}`,
         ].filter(l => l !== null).join("\n");
         const r = await AgentMail.sendMessage(inbox.inbox_id, { to: job.business.email, subject: `Your website — payment link ($${amount})`, text });
