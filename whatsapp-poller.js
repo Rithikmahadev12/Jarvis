@@ -393,6 +393,13 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     if (cmd) return cmd;
   }
 
+  // A website approval code that matched nothing must not fall through to chat
+  // ("yes 166e" got answered as a maths question).
+  const approval = role === "owner" && String(text || "").trim().match(/^(yes|no)\s+([0-9a-f]{4})[.!]?$/i);
+  if (approval) {
+    return `I couldn't load a waiting preview with code ${approval[2].toLowerCase()}, so nothing was sent. Either it was already answered, or I couldn't read it from storage (check the Render log and your Backblaze caps), then try again.`;
+  }
+
   // ── 3. PERSONALITY LAYER ──────────────────────────────────────
   // routeSmallTalk intercepts greetings, rhetorical questions,
   // compliments, insults, life news, feelings — before the LLM runs.
