@@ -117,10 +117,11 @@ async function resolveSender() {
 // when a phone number is offered.
 function buildMessage({ businessName, previewUrl, sender, prices }) {
   const p = prices || { hosted: cfg().priceHosted, transfer: cfg().priceTransfer };
-  const reach = [];
-  if (sender.email) reach.push(`reply to ${sender.email}`);
-  if (sender.phone) reach.push(`call ${sender.phone} (answered by Jarvis, my AI assistant)`);
-  const reachLine = reach.length ? `To take it, ${reach.join(" or ")}.` : "";
+  // No phone number is advertised. Replying by email is the only way in; the callback offer
+  // lets them hand over their own number, and it says up front that the call is from an AI.
+  const reachLine = sender.email
+    ? `To take it, reply to ${sender.email}. If you'd like to talk it through, reply with your number and Jarvis, my AI assistant, will call you to answer any questions.`
+    : "";
   const text = [
     "Hi there,",
     "",
