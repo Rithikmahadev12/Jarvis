@@ -20,6 +20,14 @@ const { notifyOwner } = require("../revamp-notify");
 
 const log = (m) => console.log(`[REVAMP-SEND] ${m}`);
 
+// The only B2 data files this job reads or updates (see revamp-build.js).
+const PULL_FILES = [
+  "whatsapp-accounts.json",
+  "agentmail-inboxes.json",
+  "agentphone-state.json",
+  "outreach-contacted.json",  // markContacted() appends to this, so it must be pulled first
+];
+
 function markContacted(business) {
   try { require("../outreach-agent").markContacted(business); }
   catch (e) { log(`Could not record contact in the outreach list: ${e.message}`); }
@@ -35,7 +43,10 @@ function manualNote(job, reason) {
 }
 
 async function main() {
-  await Persistence.pullAll();
+  const pull = await Persistence.pullOnly(PULL_FILES);
+  if (pull.failed.length) {
+    log(`WARNING: could not restore ${pull.failed.join(", ")} from B2 (bandwidth cap?). Those files will not be updated this run.`);
+  }
   const jobs = await Store.listJobs({ status: "approved" });
   if (!jobs.length) { log("Nothing approved. Done."); return; }
   const sender = await Config.resolveSender();
