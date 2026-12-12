@@ -384,6 +384,20 @@ function startAutoSync() {
 }
 
 // ── DIRECT READ/WRITE ─────────────────────────────────────────
+// Why can't this machine read a folder? Same calls as listKeys/getJSON, but the real error is kept.
+async function diagnose(prefix) {
+  if (!isConfigured()) return "B2 isn't configured here (B2_ENDPOINT, B2_BUCKET, B2_KEY_ID, B2_APP_KEY).";
+  let files;
+  try { files = await listRemoteFiles(prefix); }
+  catch (e) { return `Listing bucket "${BUCKET}" failed: ${e.message}`; }
+  if (!files.length) return `Bucket "${BUCKET}" has nothing under ${prefix} as seen from this server.`;
+  try {
+    const res = await client().send(new GetObjectCommand({ Bucket: BUCKET, Key: files[0].key }));
+    JSON.parse((await streamToBuffer(res.Body)).toString("utf8"));
+  } catch (e) { return `Found ${files.length} file(s) in "${BUCKET}", but reading ${files[0].key} failed: ${e.message}`; }
+  return `Storage reads fine: ${files.length} file(s) in "${BUCKET}", none still awaiting approval.`;
+}
+
 // List keys under a prefix (used by revamp-store.js; one JSON key per job).
 async function listKeys(prefix) {
   if (!isConfigured()) return [];
@@ -491,7 +505,7 @@ async function restoreSecrets(destDir) {
 }
 
 module.exports = {
-  pullAll, pullOnly, flush, startAutoSync, isConfigured,
+  pullAll, pullOnly, diagnose, flush, startAutoSync, isConfigured,
   getJSON, putJSON, deleteRemote, listKeys,
   putSecret, restoreSecrets, encryptionReady,
 };
