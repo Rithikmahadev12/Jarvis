@@ -136,7 +136,7 @@ async function processOwnerApproval(text) {
   // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
   if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
     const waiting = await awaiting();
-    if (!waiting.length) return "I don't see any waiting previews. If you expected some, I couldn't read them from storage.";
+    if (!waiting.length) return `No waiting previews found. ${await require("./persistence").diagnose("revamp/jobs/")}`;
     const done = await approveJobs(waiting, "no");
     return `Deleted ${done.length} preview(s): ${done.map(j => `${j.business.name} (${j.id})`).join(", ")}. Nothing was sent.`;
   }
