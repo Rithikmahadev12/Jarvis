@@ -117,7 +117,7 @@ function pickName(candidates, host = "") {
   let best = "", bestScore = 0;
   for (const [raw, weight] of candidates) {
     const name = tidy(raw || "");
-    if (!name || name.length > 80 || JUNK_NAME.test(name)) continue;
+    if (!name || name.length > 80 || JUNK_NAME.test(name) || /\.(png|jpe?g|svg|gif|webp)$|_|\blogo\b/i.test(name)) continue;
     const flat = squash(name);
     const words = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
     const exact = domain && (flat === domain || (flat.length > 5 && (domain.includes(flat) || flat.includes(domain))));
