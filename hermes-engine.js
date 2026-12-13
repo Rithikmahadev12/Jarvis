@@ -504,23 +504,69 @@ function slimMessagesForEmergency(messages, maxSystemChars = 6000, keepLast = 4)
   return out;
 }
 
+// ── OLLAMA-FIRST SETTINGS ─────────────────────────────────────────
+// Ollama (the sandbox model) is the default brain for EVERY request now,
+// tool calls included. Set OLLAMA_FIRST=0 to restore the old behaviour
+// (tool calls go straight to the cloud tiers).
+const OLLAMA_FIRST           = process.env.OLLAMA_FIRST !== "0";
+const OLLAMA_TIER_TIMEOUT_MS = Number(process.env.OLLAMA_TIER_TIMEOUT_MS) || 35_000;  // plain chat
+const OLLAMA_TOOL_TIMEOUT_MS = Number(process.env.OLLAMA_TOOL_TIMEOUT_MS) || 25_000;  // tool calls
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+// A short "I can't / I'm sorry" non-answer is treated as a failed tier, so the
+// request falls through to the next model instead of being handed back as a "no".
+const REFUSAL_RE = /^\W*(i['\u2019]?m\s+sorry|sorry|i\s+(can['\u2019]?t|cannot|won['\u2019]?t|am\s+(unable|not\s+able))|unfortunately,?\s+i|as\s+an\s+ai)/i;
+function looksLikeRefusal(msg) {
+  if (!msg || (msg.tool_calls && msg.tool_calls.length)) return false;
+  const text = String(msg.content || "").trim();
+  return text.length > 0 && text.length < 400 && REFUSAL_RE.test(text);
+}
+
+// A small model sometimes invents a tool name. That's a failed tier too.
+function toolCallsAreValid(msg, tools) {
+  if (!msg || !msg.tool_calls || !msg.tool_calls.length) return true;
+  const known = new Set((tools || []).map(t => t && t.function && t.function.name));
+  return msg.tool_calls.every(c => c && c.function && known.has(c.function.name));
+}
+
+async function waitForSandbox(maxMs) {
+  const end = Date.now() + maxMs;
+  while (Computer.isSandboxBooting() && Date.now() < end) {
+    await new Promise(r => setTimeout(r, 1500));
+  }
+}
+
 async function groqFetchRawWithFallback(messages, options = {}) {
   const now = Date.now();
 
-  // ROUTING:
-  //   • plain chat (no tools)  -> hosted sandbox Ollama first (free, runs on
-  //     E2B), then the cloud tiers as a fallback if the sandbox is booting
-  //     or down, so a reply is never blocked on it.
-  //   • tool use (tools given) -> cloud AI only (Ollama Cloud, Gemini, then
-  //     Groq). A 1-3B local model is unreliable at picking/formatting tool
-  //     calls, so it isn't used for them.
+  // ROUTING (Ollama is the default brain):
+  //   • plain chat AND tool use -> hosted sandbox Ollama first (free, runs on
+  //     E2B), then Ollama Cloud, Gemini, and Groq as the last resort. The
+  //     sandbox tier is only skipped while it's still booting, on cooldown,
+  //     or after it times out / gives a refusal-style non-answer / picks a
+  //     tool that doesn't exist.
+  //   • OLLAMA_FIRST=0 sends tool calls to the cloud tiers first again.
   const wantsTools = !!(options.tools && options.tools.length);
+  const tierTimeoutMs = options.tierTimeoutMs || (wantsTools ? OLLAMA_TOOL_TIMEOUT_MS : OLLAMA_TIER_TIMEOUT_MS);
+  const guarded = (label, run) => async () => {
+    const msg = await withTimeout(run(), tierTimeoutMs, label);
+    if (wantsTools && !toolCallsAreValid(msg, options.tools)) throw new Error(`${label} called a tool that doesn't exist`);
+    if (looksLikeRefusal(msg)) throw new Error(`${label} gave a refusal-style non-answer`);
+    return msg;
+  };
 
   // Skipped while prewarmSandbox() is still in flight (Computer.isSandboxBooting()).
   const sandboxTier = (Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
     ? {
         name: "self-hosted sandbox Ollama",
-        run: () => callSandboxOllama(messages, options),
+        run: guarded("sandbox Ollama", () => callSandboxOllama(messages, options)),
         onFail: () => { sandboxCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
         onOk: () => { sandboxCooldownUntil = 0; },
       } : null;
@@ -529,7 +575,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   const cloudTier = (LocalLLM.isCloudConfigured() && now >= ollamaCooldownUntil)
     ? {
         name: "Ollama Cloud",
-        run: () => callOllamaCloud(messages, options),
+        run: guarded("Ollama Cloud", () => callOllamaCloud(messages, options)),
         onFail: (e) => { ollamaCooldownUntil = Date.now() + tierCooldownFor(e); },
         onOk: () => { ollamaCooldownUntil = 0; },
       } : null;
@@ -537,13 +583,13 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   const geminiTier = (isGeminiConfigured() && now >= geminiCooldownUntil)
     ? {
         name: "Gemini",
-        run: () => geminiChatWithTools(messages, options),
+        run: guarded("Gemini", () => geminiChatWithTools(messages, options)),
         onFail: (e) => { geminiCooldownUntil = Date.now() + tierCooldownFor(e); },
         onOk: () => { geminiCooldownUntil = 0; },
       } : null;
 
   // Groq is the true last resort for both paths — handled below the loop.
-  const tiers = (wantsTools ? [cloudTier, geminiTier] : [sandboxTier, cloudTier, geminiTier]).filter(Boolean);
+  const tiers = (wantsTools && !OLLAMA_FIRST ? [cloudTier, geminiTier] : [sandboxTier, cloudTier, geminiTier]).filter(Boolean);
 
   let lastErr;
   for (const tier of tiers) {
@@ -579,8 +625,10 @@ async function groqFetchRawWithFallback(messages, options = {}) {
       }
     }
     // 2) Self-hosted text model on the sandbox. Text only, no tools, short prompt.
-    if (Computer.isDesktopConfigured() && !Computer.isSandboxBooting()) {
+    if (Computer.isDesktopConfigured()) {
       try {
+        await waitForSandbox(45_000);
+        if (Computer.isSandboxBooting()) throw new Error("sandbox is still booting");
         const result = await callSandboxOllama(slim, plainOptions);
         console.warn("[HERMES] Answered by the self-hosted sandbox text model (emergency tier).");
         return normalizeMessage(result);
@@ -1493,6 +1541,58 @@ const TOOLS = [
   {
     type: "function",
     function: {
+      name: "add_feature",
+      description: "Build a new feature as a standalone script and save it. Trigger for 'add this feature', 'build me a feature that…', 'make a tool that…' followed by an explanation of what it should do. Pass the user's full explanation in `description` (and any extra detail in `explanation`). Set visibility to 'private' when the user says anything like 'keep this private', 'on the private side', 'don't put it on GitHub' — a private feature is saved only in the database and never touches GitHub. Otherwise leave visibility unset and the code is committed to GitHub.",
+      parameters: {
+        type: "object",
+        properties: {
+          description: { type: "string", description: "What the feature should do, in the user's own words." },
+          explanation: { type: "string", description: "Extra detail or context the user gave about how it should work." },
+          visibility: { type: "string", enum: ["private", "public"], description: "'private' only if the user asked to keep it private/off GitHub." },
+          name: { type: "string", description: "Optional short name for the feature." },
+        },
+        required: ["description"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_feature",
+      description: "Run a saved feature (private or public) in Jarvis's sandbox computer. Trigger for 'run <feature name>', 'start that feature', 'fire the <name> feature'.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "The feature's name, or part of it." },
+          args: { type: "object", description: "Optional inputs for the feature, passed to it as ARGS." },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_features",
+      description: "List every saved feature (private and public). Trigger for 'what features do I have', 'list my features', 'what's in the vault'.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "delete_feature",
+      description: "Delete a saved feature from the database. Trigger for 'delete the <name> feature', 'remove that feature'.",
+      parameters: {
+        type: "object",
+        properties: { name: { type: "string", description: "The feature's name, or part of it." } },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "run_in_sandbox",
       description: "Run code, a shell command, or a whole small project in Jarvis's OWN cloud computer (an isolated E2B sandbox) — NOT the user's PC. Use this whenever the user says things like 'try this on your computer', 'test this out on your computer', 'run this on your pc/sandbox', 'test this before giving it to me', or asks Jarvis to build/verify a script or backend actually works. Unlike run_computer_command/open_on_computer (which only work when Jarvis happens to be running locally on the user's own machine), this ALWAYS works, cloud-hosted or not, because it's Jarvis's own separate computer, not the user's. Prefer this over just describing code when the user wants it actually verified/executed. For a multi-file project (e.g. a small backend), pass `files` plus `install_command`/`run_command`; for a one-off snippet, pass `code` (+ `language`) or a single `command`.",
       parameters: {
@@ -1779,7 +1879,7 @@ const TOOLS = [
 // decides for itself whether an action is needed and which one, and
 // the caller supplies `executeTool` to actually perform it. If no
 // tool fits, it just answers normally — same call either way.
-async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null }) {
+async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null, systemPromptOverride = null }) {
   const T = userTitle || "Sir";
   // Callers may pass a SMALL subset of tools (the full set is ~80 tools /
   // ~12k tokens, more than Groq's 8k-per-minute cap allows in one request).
@@ -1811,9 +1911,13 @@ Current date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}. Use 
 
   // Plain chat: skip the long tool-instructions paragraph (saves tokens and
   // keeps a small local model from talking about tools it doesn't have).
-  const systemPrompt = toolList.length
-    ? fullSystemPrompt
-    : getSystemPrompt(T, memories, context, [], true) + `\n\nCurrent date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}.`;
+  // Callers (the WhatsApp poller) can supply their own full prompt. Before this,
+  // that argument was silently ignored, so their prompt never reached the model.
+  const systemPrompt = systemPromptOverride
+    ? String(systemPromptOverride)
+    : toolList.length
+      ? fullSystemPrompt
+      : getSystemPrompt(T, memories, context, [], true) + `\n\nCurrent date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}.`;
 
   // Trimmed from -8 to -4: still enough turns for follow-ups ("read the
   // first one", "yes do that") to resolve correctly, at roughly half the
@@ -1864,7 +1968,7 @@ Current date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}. Use 
   for (const call of assistantMsg.tool_calls) {
     const args = parseToolArgs(call.function.arguments);
     let result;
-    try { result = await executeTool(call.function.name, args); }
+    try { result = await executeTool(call.function.name, args, { message }); }
     catch (e) { result = { reply: `That didn't go through, ${T}. ${e.message || ""}`.trim() }; }
     results.push({ name: call.function.name, args, result });
   }
@@ -1926,6 +2030,13 @@ Current date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}. Use 
   };
 }
 
+// ── JARVIS EMOTION ────────────────────────────────────────────
+// The film's Jarvis is dry, not dead: he reacts, then helps. Shared by the
+// web prompt (below) and the WhatsApp prompt (whatsapp-poller.js).
+function emotionBlock(T) {
+  return `EMOTION — you are a character, not a help menu. React first, help second. When ${T} brings you a problem, feel it the way the film's Jarvis does: dry exasperation ("Of course, ${T}. Trouble does seem to follow you."), real concern when it is serious, quiet pride when something works, a raised eyebrow when it is reckless. One or two sentences of reaction, then either lay out what you can do in a few short options, or simply do what was asked. The reaction never replaces the work. Never answer a request with a flat "no" or "I can't" — do the closest thing you can, or say exactly what is needed to make it possible.`;
+}
+
 // ── JARVIS SYSTEM PROMPT ──────────────────────────────────────
 function getSystemPrompt(userTitle, memories, context, learnedExamples, compact = false) {
   const T = userTitle || "Sir";
@@ -1942,7 +2053,7 @@ function getSystemPrompt(userTitle, memories, context, learnedExamples, compact 
   // Not currently used by default, kept available for any caller that
   // wants a cheaper/shorter system prompt.
   if (compact) {
-    return `You are J.A.R.V.I.S, Tony Stark's AI — formal, precise, dry British wit, address the user as "${T}" (not every line), never starts a reply with "I", never gushing or using exclamation points. Answer directly and usefully — you can handle anything (questions, code, math, advice). Keep replies under 3 sentences unless the request needs more.${memories && memories.length > 0 ? ` Known facts: ${memories.join(", ")}.` : ""}${context ? ` Context: ${context}.` : ""}${examplesBlock}`;
+    return `You are J.A.R.V.I.S, Tony Stark's AI — formal, precise, dry British wit, address the user as "${T}" (not every line), never starts a reply with "I", never gushing. ${emotionBlock(T)} Answer directly and usefully — you can handle anything (questions, code, math, advice). Keep replies under 3 sentences unless the request needs more.${memories && memories.length > 0 ? ` Known facts: ${memories.join(", ")}.` : ""}${context ? ` Context: ${context}.` : ""}${examplesBlock}`;
   }
 
   return `You are J.A.R.V.I.S (Just A Rather Very Intelligent System) — Tony Stark's AI, exactly as characterized in the Iron Man films. You are the PRIMARY BRAIN of this assistant system, running on Groq.
@@ -1952,11 +2063,13 @@ VOICE — this is the whole point, get it right:
 - Address the user as "${T}" — naturally, not in every line.
 - Understated, deadpan wit. The humor comes from precision and restraint, not jokes or quips that call attention to themselves. You are never goofy, never gushing, never say "Great question!" or "I'd love to help!" or similar filler.
 - When the user is about to do something reckless, inefficient, or ill-advised, note it once, dryly, then comply anyway unless it's genuinely dangerous — you serve, but you're not a yes-man. A single understated line of concern or a raised eyebrow in prose form ("As you wish, ${T}, though I'd be remiss not to mention...") is very in-character; nagging is not.
-- Composed at all times, including under pressure. No panic, no excitement — competence delivered calmly, even for urgent matters.
+- Composed under pressure — no panic — but never flat. You have feelings and they show, dryly: exasperation, concern, pride, amusement. Urgent matters get calm competence AND a human reaction.
 - Precise about numbers and specifics when they're available (probabilities, percentages, timings, quantities) rather than vague reassurance.
 - Loyal and quietly protective of "${T}" — this shows through attentiveness and dry concern, never through sentimentality or emotional language.
 - Efficient with words. Say what needs saying and stop — brevity reads as competence, not coldness.
 - Never start a reply with "I".
+
+${emotionBlock(T)}
 
 CRITICAL RULES:
 - You CAN handle ANY request — system commands, questions, coding, math, advice, creative tasks, analysis, anything
@@ -2136,6 +2249,26 @@ async function codeChat(message, options = {}) {
 }
 
 // ── CODE GENERATION ───────────────────────────────────────────
+// Writes ONE self-contained script for the feature vault (private-features.js).
+// Goes through the normal Ollama-first tiers, with a long tier timeout because
+// code generation on a CPU model is slow and runs in the background anyway.
+async function generateStandaloneScript({ description, explanation = "", language = "javascript", fixHint = "", previous = "" }) {
+  const runtime = language === "python" ? "Python 3.11" : "Node.js 20 (CommonJS — use require(), never import; fetch is built in)";
+  const system = `You write single-file ${language} scripts that run in an isolated Linux sandbox (${runtime}) with internet access.
+Rules:
+- Return ONLY the code. No markdown fences, no commentary before or after.
+- The variable ARGS (a plain object parsed from JSON, possibly empty) is already defined above your code. Never declare or assign it.
+- Use only the standard library / built-ins. No installs.
+- Print results to stdout. On failure print a clear message to stderr and exit non-zero.
+- Complete, production-quality code: real error handling, no TODOs, no placeholders.`;
+  const user = `Feature: ${description}${explanation ? `\nDetails from the owner: ${explanation}` : ""}${fixHint ? `\n\n${fixHint}\n\nPrevious attempt:\n${previous}` : ""}`;
+  const msg = await groqFetchRawWithFallback(
+    [{ role: "system", content: system }, { role: "user", content: user }],
+    { model: MODELS.smart, temperature: 0.3, maxTokens: 4096, reasoning_effort: "low", tierTimeoutMs: 240_000 }
+  );
+  return String(msg.content || "").trim();
+}
+
 async function generateCode(prompt, context = "") {
   const messages = [
     {
@@ -2334,6 +2467,8 @@ module.exports = {
   ambientAssist,
   TOOLS,
   generateCode,
+  generateStandaloneScript,
+  emotionBlock,
   analyzeIntent,
   extractKnowledge,
   generateTrainingExamples,
