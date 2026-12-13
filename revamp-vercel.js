@@ -163,8 +163,8 @@ function pickAlias(aliases, projectName, fallbackHost) {
  * Deploy siteDir as a brand-new production project on `acct`.
  * Returns { ok, url, projectName, projectId, deploymentId } or { ok:false, error }.
  */
-async function deploySite(acct, siteDir, businessName, { pollMs = 2000, maxPolls = 60 } = {}) {
-  const projectName = projectNameFor(businessName);
+async function deploySite(acct, siteDir, businessName, { pollMs = 2000, maxPolls = 60, projectName: existing } = {}) {
+  const projectName = existing || projectNameFor(businessName); // existing = update that site in place
   try {
     const files = await uploadAll(acct, Site.listFiles(siteDir));
     const created = await call(acct, "POST", "/v13/deployments", {
