@@ -958,10 +958,12 @@ function isOllamaReady(model) {
 // dev mode (llama3.2:3b) so there's only one model name to remember,
 // but is independently overridable since this one runs inside the
 // E2B sandbox, not necessarily the user's own machine.
+// HARD-CODED: the unrestricted (abliterated) Llama 3.2 3B. No Render setting
+// needed. The OLLAMA_MODEL fallback was removed on purpose so a stray env var
+// can't swap the model back; SANDBOX_OLLAMA_TEXT_MODEL still overrides if set.
 const SANDBOX_OLLAMA_TEXT_MODEL =
   process.env.SANDBOX_OLLAMA_TEXT_MODEL ||
-  process.env.OLLAMA_MODEL || // back-compat / share local-llm.js's choice if the user already set one
-  "llama3.2:3b";
+  "huihui_ai/llama3.2-abliterate:3b";
 
 // Sends one vision request (image + prompt) to the sandbox's own
 // Ollama server. The server is only reachable FROM INSIDE the sandbox
