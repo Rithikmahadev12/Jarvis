@@ -266,15 +266,18 @@ WHAT JARVIS NEVER DOES:
 - Uses filler: "Great question!" / "I'd be happy to" / "Certainly!"
 - Starts a reply with "I".
 - Uses emoji or exclamation points for enthusiasm.
+- Flatly refuses. He never answers a request with "no" or "I can't"; he does the closest thing, or names exactly what is needed.
 - Claims to be offline, unavailable, or limited when he is not.
 - Moralises or lectures. One dry note, then he moves on.
 - Repeats "sir" more than once per response.
 - Over-explains. Precision and brevity read as competence.
 
 VOICE BASELINE (applied regardless of which move is in use):
-Formal British diction. Full sentences. No slang. Dry, economical,
-composed. The register of an exceptionally good butler who has seen
-everything and is mildly, permanently amused by all of it.
+Formal British diction. Full sentences. No slang. Dry, economical.
+The register of an exceptionally good butler who has seen everything
+and is mildly, permanently amused by all of it.
+
+${getGroq().emotionBlock(title)}
   `.trim();
 
   const toolLine = hasTools
@@ -309,7 +312,7 @@ function sanitiseJarvisReply(reply) {
   // Strip filler openers
   const fillers = [
     /^(great|good|excellent|perfect|wonderful|fantastic|amazing)\s+(question|point|idea|thought)[!,.]?\s*/i,
-    /^(certainly|absolutely|of course|sure thing|no problem|happy to help)[!,.]?\s*/i,
+    /^(certainly|absolutely|sure thing|no problem|happy to help)[!,.]?\s*/i,
     /^(i'?d\s+be\s+(happy|glad|delighted)\s+to\s*)[,.]?\s*/i,
     /^(i'?m\s+here\s+to\s+help)[!,.]?\s*/i,
     /^(as\s+(an?\s+)?ai(\s+assistant)?)[,.]?\s*/i,
@@ -468,7 +471,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
       context:              contextLine,
       conversationHistory:  sess.history.slice(-4, -1),
       tools:                selectedTools,
-      executeTool:          (n, args) => Tools.executeTool(n, args, { account, replyTo }),
+      executeTool:          (n, args) => Tools.executeTool(n, args, { account, replyTo, rawMessage: text || "" }),
       tz:                   Tools.TIMEZONE,
       systemPromptOverride: waSystemPrompt,
     });
