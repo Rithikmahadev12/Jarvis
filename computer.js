@@ -1020,8 +1020,8 @@ async function ollamaChat(messages, opts = {}) {
     model,
     stream: false,
     messages,
-    keep_alive: -1,   // stay loaded between messages (default unloads after 5 min)
-    options: { temperature: opts.temperature ?? 0.4 },
+    keep_alive: opts.keepAlive ?? -1,   // chat model stays loaded; the coder unloads to free RAM
+    options: { temperature: opts.temperature ?? 0.4, ...(opts.numCtx ? { num_ctx: opts.numCtx } : {}) },
   };
   if (opts.tools && opts.tools.length) {
     body.tools = opts.tools;
