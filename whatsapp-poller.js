@@ -393,6 +393,16 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     if (cmd) return cmd;
   }
 
+  // Website work: questions answered from real records, changes only on "yes edit <code>".
+  if (role === "owner" && text) {
+    try {
+      const answer = await require("./revamp-brain").handle(text);
+      if (answer) return answer;
+    } catch (e) {
+      console.warn("[REVAMP-BRAIN]", e.message);
+    }
+  }
+
   // A website approval code that matched nothing must not fall through to chat
   // ("yes 166e" got answered as a maths question).
   const approval = role === "owner" && String(text || "").trim().match(/^(yes|no)\s+([0-9a-f]{4})[.!]?$/i);
