@@ -7,3 +7,6 @@ wallet-keys/
 
 __pycache__/
 *.pyc
+
+# private feature vault: saved only in the database, never committed
+data/private-features/
