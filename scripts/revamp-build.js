@@ -106,6 +106,7 @@ async function main() {
     const acct = current.account;           // pinned: `current` may roll to the next account below
     try {
       const made = Site.createSite({ ...b, template: c.template });
+      await require("../revamp-assets").personalize(made.siteDir, b);
       const dep = await Vercel.deploySite(acct, made.siteDir, b.name);
       if (!dep.ok) { log(`${b.name}: deploy failed — ${dep.error}`); continue; }
       const ver = await Vercel.verifyPublic(dep.url);
