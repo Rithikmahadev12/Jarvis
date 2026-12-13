@@ -478,7 +478,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     // Never let a hung model call freeze the poll loop (it runs one message at a time).
     const result = await Promise.race([
       llmCall,
-      new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 60s")), 60_000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 240s")), 240_000)),
     ]);
     console.log(`[WA-POLLER] ${userKey}: LLM done in ${Date.now() - t0}ms (reply ${String(result?.reply || "").length} chars)`);
     reply = result?.reply || "…";
