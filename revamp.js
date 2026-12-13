@@ -136,6 +136,15 @@ async function approve({ query, decision }) {
 
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
+  // Answered from the saved records: the chat model can't see what the send job did.
+  const asked = String(text || "").trim().toLowerCase().replace(/[?.!]+$/, "");
+  if (/^what did (you|u) (email|send)( to)?( them)?$/.test(asked)) {
+    const last = (await Store.listJobs({ status: "submitted" }))
+      .sort((x, y) => String(x.finishedAt).localeCompare(String(y.finishedAt))).pop();
+    if (!last) return "I have no record of a sent message.";
+    const how = last.result?.outcome === "email" ? `by email to ${last.business.email}` : "through their contact form";
+    return `Last one: ${last.business.name}, ${how}.\n\nSubject: ${last.message.subject}\n\n${last.message.text}`;
+  }
   // "discard bd78" works at any stage; "discard all" covers everything never delivered to them.
   // Any "discard ..." is answered here so chat can never pretend it did something.
   const said = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
@@ -280,6 +289,7 @@ async function buildZip(job) {
   const archiver = require("archiver");
   const made = Site.createSite({ ...job.business, template: job.template || Config.cfg().template });
   await require("./revamp-assets").personalize(made.siteDir, job.business);
+  require("./revamp-brain").applyEdits(made.siteDir, job.edits);
   const outDir = path.join(__dirname, "data", "revamp", "deliveries");
   fs.mkdirSync(outDir, { recursive: true });
   const zipPath = path.join(outDir, `${job.id}.zip`);
