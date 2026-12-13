@@ -135,10 +135,16 @@ async function approve({ query, decision }) {
 async function processOwnerApproval(text) {
   // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
   if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
-    const waiting = await awaiting();
-    if (!waiting.length) return `No waiting previews found. ${await require("./persistence").diagnose("revamp/jobs/")}`;
-    const done = await approveJobs(waiting, "no");
-    return `Deleted ${done.length} preview(s): ${done.map(j => `${j.business.name} (${j.id})`).join(", ")}. Nothing was sent.`;
+    // Approved-but-unsent counts too, or a later send run would still message them.
+    const open = [...await awaiting(), ...await Store.listJobs({ status: "approved" })];
+    if (!open.length) return `No unsent previews found. ${await require("./persistence").diagnose("revamp/jobs/")}`;
+    for (const job of open) {
+      job.status = "declined";
+      job.declinedAt = new Date().toISOString();
+      await Store.putJob(job);
+      await tearDownPreview(job);
+    }
+    return `Deleted ${open.length} preview(s): ${open.map(j => `${j.business.name} (${j.id})`).join(", ")}. They won't be sent.`;
   }
   const p = parseApproval(text);
   if (!p) return null;
