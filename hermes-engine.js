@@ -510,7 +510,8 @@ function slimMessagesForEmergency(messages, maxSystemChars = 6000, keepLast = 4)
 // (tool calls go straight to the cloud tiers).
 const OLLAMA_FIRST           = process.env.OLLAMA_FIRST !== "0";
 const OLLAMA_TIER_TIMEOUT_MS = Number(process.env.OLLAMA_TIER_TIMEOUT_MS) || 35_000;  // plain chat
-const OLLAMA_TOOL_TIMEOUT_MS = Number(process.env.OLLAMA_TOOL_TIMEOUT_MS) || 25_000;  // tool calls
+const OLLAMA_TOOL_TIMEOUT_MS = Number(process.env.OLLAMA_TOOL_TIMEOUT_MS) || 150_000; // tool calls
+const SANDBOX_TIMEOUT_MS     = 150_000; // covers a sandbox reinstall + slow CPU replies
 
 function withTimeout(promise, ms, label) {
   let timer;
@@ -591,9 +592,10 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   //     tool that doesn't exist.
   //   • OLLAMA_FIRST=0 sends tool calls to the cloud tiers first again.
   const wantsTools = !!(options.tools && options.tools.length);
-  const tierTimeoutMs = options.tierTimeoutMs || (wantsTools ? OLLAMA_TOOL_TIMEOUT_MS : OLLAMA_TIER_TIMEOUT_MS);
-  const guarded = (label, run) => async () => {
-    const msg = await withTimeout(run(), tierTimeoutMs, label);
+  const tierTimeoutMs = options.tierTimeoutMs || OLLAMA_TIER_TIMEOUT_MS; // cloud tiers
+  const sandboxTimeoutMs = options.tierTimeoutMs || (wantsTools ? OLLAMA_TOOL_TIMEOUT_MS : SANDBOX_TIMEOUT_MS);
+  const guarded = (label, run, ms = tierTimeoutMs) => async () => {
+    const msg = await withTimeout(run(), ms, label);
     if (wantsTools && !toolCallsAreValid(msg, options.tools)) throw new Error(`${label} called a tool that doesn't exist`);
     if (looksLikeRefusal(msg)) throw new Error(`${label} gave a refusal-style non-answer`);
     return msg;
@@ -603,7 +605,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   const sandboxTier = (Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
     ? {
         name: "self-hosted sandbox Ollama",
-        run: guarded("sandbox Ollama", () => callSandboxOllama(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), options)),
+        run: guarded("sandbox Ollama", () => callSandboxOllama(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), options), sandboxTimeoutMs),
         onFail: () => { sandboxCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
         onOk: () => { sandboxCooldownUntil = 0; },
       } : null;
