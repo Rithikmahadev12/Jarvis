@@ -180,22 +180,34 @@ function checkSyntax(language, code) {
   }
 }
 
-async function writeCode({ description, explanation, language }) {
+async function writeCode({ description, explanation, language, privateCoder }) {
   const Groq = getGroq();
-  let code = stripArgsRedeclare(stripFences(await Groq.generateStandaloneScript({ description, explanation, language })), language);
+  let writtenBy = null;
+  const draft = async (extra) => {
+    const out = await Groq.generateStandaloneScript({ description, explanation, language, ...extra });
+    if (out && typeof out === "object") { writtenBy = out.writtenBy; return stripArgsRedeclare(stripFences(out.code), language); }
+    return stripArgsRedeclare(stripFences(out), language);
+  };
+  let code = await draft({ privateCoder });
   let err = checkSyntax(language, code);
   if (err) {
-    code = stripArgsRedeclare(stripFences(await Groq.generateStandaloneScript({
-      description, explanation, language,
+    // Second attempt: the same coder first, then the normal ladder if it still fails.
+    code = await draft({
+      privateCoder,
       fixHint: `Your previous attempt failed to compile: ${err}. Use CommonJS require() — never ES module import — and return the whole corrected script.`,
       previous: code,
-    })), language);
+    });
+    err = checkSyntax(language, code);
+  }
+  if (err && privateCoder) {
+    code = await draft({ privateCoder: false });
+    writtenBy = "the backup models";
     err = checkSyntax(language, code);
   }
   if (err) throw new Error(`the draft failed its syntax check twice (${oneLine(err, 120)})`);
   if (code.length < 20) throw new Error("the model returned no usable code");
   if (Buffer.byteLength(code) > MAX_CODE_BYTES) throw new Error("the generated code is too large to store");
-  return code;
+  return { code, writtenBy };
 }
 
 // ── GitHub (public features only) ─────────────────────────────────
@@ -224,7 +236,7 @@ async function pushToGithub(rec) {
 async function buildFeature({ description, explanation, visibility, name, T }) {
   const language = detectLanguage(description, explanation);
   const title    = oneLine(name, 60) || titleFrom(description);
-  const code     = await writeCode({ description, explanation, language });
+  const { code, writtenBy } = await writeCode({ description, explanation, language, privateCoder: visibility === "private" });
 
   let slug = slugify(title);
   const existing = loadRecord(slug);
@@ -242,7 +254,7 @@ async function buildFeature({ description, explanation, visibility, name, T }) {
 
   const lines = code.split("\n").length;
   if (visibility === "private") {
-    return { rec, reply: `"${title}" is built and locked in the private vault, ${T} — ${lines} lines of ${language}, and GitHub never saw it. Say "run ${title}" whenever you want it.` };
+    return { rec, reply: `"${title}" is built and locked in the private vault, ${T} — ${lines} lines of ${language} by ${writtenBy}, and GitHub never saw it. Say "run ${title}" whenever you want it.` };
   }
   const pushed = await pushToGithub(rec);
   if (pushed.ok) {
