@@ -133,6 +133,21 @@ async function approve({ query, decision }) {
 
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
+  // "discard bd78" works at any stage; "discard all" covers everything never delivered to them.
+  const drop = String(text || "").trim().toLowerCase().match(/^discard\s+(all|[0-9a-f]{4})[.!]?$/);
+  if (drop) {
+    const jobs = (await Store.listJobs()).filter(j => drop[1] === "all"
+      ? ["awaiting_approval", "approved", "manual", "failed"].includes(j.status)
+      : j.id === drop[1] && j.status !== "declined");
+    if (!jobs.length) return drop[1] === "all" ? "Nothing unsent to discard." : `I found no live preview with code ${drop[1]}.`;
+    for (const job of jobs) {
+      job.status = "declined";
+      job.declinedAt = new Date().toISOString();
+      await Store.putJob(job);
+      await tearDownPreview(job);
+    }
+    return `Discarded: ${jobs.map(j => `${j.business.name} (${j.id})`).join(", ")}. Preview taken down.`;
+  }
   // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
   if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
     // Approved-but-unsent counts too, or a later send run would still message them.
@@ -307,7 +322,7 @@ async function deliverSite({ businessName, force = false }) {
   return { job, tier: job.payment.tier, emailedTo: job.business.email };
 }
 
-module.exports = {
+module.exports = { tearDownPreview,
   setFetch, dispatch, dispatchBuild, dispatchSend,
   parseApproval, approve, approveJobs, processOwnerApproval, statusSummary, awaiting,
   createPaymentLink, deliverSite, transferInstructions, tierPrice,
