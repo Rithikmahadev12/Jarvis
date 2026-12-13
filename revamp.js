@@ -255,6 +255,7 @@ async function buildZip(job) {
   const Site = require("./revamp-site");
   const archiver = require("archiver");
   const made = Site.createSite({ ...job.business, template: job.template || Config.cfg().template });
+  await require("./revamp-assets").personalize(made.siteDir, job.business);
   const outDir = path.join(__dirname, "data", "revamp", "deliveries");
   fs.mkdirSync(outDir, { recursive: true });
   const zipPath = path.join(outDir, `${job.id}.zip`);
