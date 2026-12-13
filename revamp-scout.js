@@ -106,21 +106,47 @@ function parseJsonLd(html) {
 
 // Widget titles and error pages that must never be treated as a business name.
 const JUNK_NAME = /^(chat|live chat|re ?captcha|captcha|home|home ?page|welcome|contact( us)?|menu|search|log ?in|sign ?in|just a moment.*|attention required.*|access denied|forbidden|page not found|404.*|untitled|loading.*)$/i;
-function pickName(...candidates) {
-  return candidates.map(c => decodeEntities(c).replace(/\s+/g, " ").trim()).find(c => c && !JUNK_NAME.test(c)) || "";
+// SEO headlines ("Best Electrician in Austin, TX") are built only from words like these.
+const GENERIC = new Set("electrician electricians electrical electric services service contractor contractors company best top local licensed residential commercial emergency expert experts trusted affordable your the in near me and of for austin tx texas".split(" "));
+const squash = s => String(s).toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
+const tidy = s => decodeEntities(s).replace(/\s+/g, " ").replace(/\s+(logo|home ?page)$/i, "").replace(/^(welcome to|home of)\s+/i, "").replace(/[\s,|.–—-]+$/, "").trim();
+
+/** candidates: [text, sourceWeight]. The name that agrees with the web address wins; a guess returns "". */
+function pickName(candidates, host = "") {
+  const domain = squash(String(host).replace(/^www\./, "").split(".")[0]);
+  let best = "", bestScore = 0;
+  for (const [raw, weight] of candidates) {
+    const name = tidy(raw || "");
+    if (!name || name.length > 80 || JUNK_NAME.test(name)) continue;
+    const flat = squash(name);
+    const words = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const exact = domain && (flat === domain || (flat.length > 5 && (domain.includes(flat) || flat.includes(domain))));
+    const shared = domain ? words.filter(w => w.length > 2 && !GENERIC.has(w) && domain.includes(w)).length : 0;
+    if (!exact && words.every(w => GENERIC.has(w) || /^\d+$/.test(w))) continue;
+    const score = weight + (exact ? 10 : 0) + shared * 4;
+    // A bare page title with nothing tying it to the address is not trustworthy.
+    if (domain && weight < 2 && !exact && !shared) continue;
+    if (score > bestScore) { best = name; bestScore = score; }
+  }
+  return best.slice(0, 120);
 }
 
-function extractContact(html) {
+function extractContact(html, host = "") {
   const h = String(html || "");
   const ld = parseJsonLd(h).find(n => /LocalBusiness|Electrician|HomeAndConstructionBusiness|Organization|Store|ProfessionalService/i.test(JSON.stringify(n["@type"] || "")));
   const og = h.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) || h.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:site_name["']/i);
   const title = h.match(/<title[^>]*>([^<]+)<\/title>/i);
-  const name = pickName(
-    ld && typeof ld.name === "string" ? ld.name : "",
-    og ? og[1] : "",
-    title ? title[1].split(/\s[|–—-]\s|:\s/)[0] : "",
-  ).slice(0, 120);
-
+  const logo = [...h.matchAll(/<img\b[^>]*>/gi)].map(m => m[0]).filter(t => /logo/i.test(t))
+    .map(t => (t.match(/\balt=(?:"([^"]*)"|'([^']*)')/i) || []).slice(1).find(Boolean)).filter(Boolean);
+  const text = h.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ");
+  const owner = text.match(/(?:©|&copy;|copyright)\s*(?:\(c\)\s*)?(?:\d{4}\s*[-–]?\s*(?:\d{4})?\s*)?(?:by\s+)?([A-Z][A-Za-z0-9&'’ .-]{2,60}?)(?=\s*(?:\.|\||,|All [Rr]ights|$|\n))/i);
+  const name = pickName([
+    [ld && typeof ld.name === "string" ? ld.name : "", 4],
+    [og ? og[1] : "", 3],
+    [owner ? owner[1] : "", 3],
+    ...logo.slice(0, 3).map(n => [n, 2]),
+    ...(title ? title[1].split(/\s[|–—-]\s|\||:\s/).map(n => [n, 1]) : []),
+  ], host);
   let phone = "";
   const tel = h.match(/href=["']tel:([^"']+)["']/i);
   if (tel) phone = decodeURIComponent(tel[1]).replace(/[^+0-9 ().-]/g, "").trim();
@@ -244,7 +270,7 @@ async function findProspects({ industry, city, limit, known, log = () => {} } = 
       const weak = weaknessFindings(html, origin);
       if (weak.score < c.minWeakness || weak.findings.length < 2) { skipped.push({ url: origin, reason: `looks fine (score ${weak.score})` }); continue; }
 
-      const info = extractContact(html);
+      const info = extractContact(html, host);
       if (!info.name || (!info.phone && !info.email)) { skipped.push({ url: origin, reason: "no usable name/contact details" }); continue; }
       const business = { ...info, website: origin, theme_color: pickThemeColor(html) };
       if (known && known(business)) { skipped.push({ url: origin, reason: "already contacted/opted out" }); continue; }
