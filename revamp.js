@@ -102,9 +102,12 @@ async function approveJobs(jobs, decision) {
 async function tearDownPreview(job) {
   try {
     const V = require("./revamp-vercel");
-    const acct = job.vercel && V.accountByIndex(job.vercel.accountIndex);
-    if (acct && job.vercel.projectId) await V.deleteProject(acct, job.vercel.projectId);
-  } catch { /* best effort: frees a Vercel slot, nothing else depends on it */ }
+    if (!job.vercel || !job.vercel.projectId) return "I have no record of its Vercel project; delete it in the Vercel dashboard.";
+    const acct = V.accountByIndex(job.vercel.accountIndex);
+    if (!acct) return `VERCEL_TOKEN${job.vercel.accountIndex > 1 ? job.vercel.accountIndex : ""} isn't set on this server.`;
+    const r = await V.deleteProject(acct, job.vercel.projectId);
+    return r.ok ? "" : `Vercel refused the delete (HTTP ${r.status}).`;
+  } catch (e) { return e.message; }
 }
 
 /** Voice/WhatsApp entry: query is a code or business name, or empty when there's exactly one pending. */
@@ -134,19 +137,25 @@ async function approve({ query, decision }) {
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
   // "discard bd78" works at any stage; "discard all" covers everything never delivered to them.
-  const drop = String(text || "").trim().toLowerCase().match(/^discard\s+(all|[0-9a-f]{4})[.!]?$/);
-  if (drop) {
+  // Any "discard ..." is answered here so chat can never pretend it did something.
+  const said = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
+  if (/^discard\b/.test(said)) {
+    const drop = said.match(/^discard\s+(all|[0-9a-f]{4})(?:\s+(?:old\s+)?previews?)?$/);
+    if (!drop) return 'Say "discard bd78" (with the preview code) or "discard all".';
     const jobs = (await Store.listJobs()).filter(j => drop[1] === "all"
-      ? ["awaiting_approval", "approved", "manual", "failed"].includes(j.status)
-      : j.id === drop[1] && j.status !== "declined");
-    if (!jobs.length) return drop[1] === "all" ? "Nothing unsent to discard." : `I found no live preview with code ${drop[1]}.`;
+      ? ["awaiting_approval", "approved", "manual", "failed"].includes(j.status) || (j.status === "declined" && !j.takenDownAt)
+      : j.id === drop[1]);
+    if (!jobs.length) return drop[1] === "all" ? "Nothing left to discard." : `I found no preview with code ${drop[1]}.`;
+    const lines = [];
     for (const job of jobs) {
       job.status = "declined";
-      job.declinedAt = new Date().toISOString();
+      job.declinedAt = job.declinedAt || new Date().toISOString();
+      const problem = await tearDownPreview(job);
+      if (!problem) job.takenDownAt = new Date().toISOString();
       await Store.putJob(job);
-      await tearDownPreview(job);
+      lines.push(`${job.business.name} (${job.id}): ${problem ? `discarded, but the site is STILL UP: ${problem}` : "discarded and site deleted"}`);
     }
-    return `Discarded: ${jobs.map(j => `${j.business.name} (${j.id})`).join(", ")}. Preview taken down.`;
+    return lines.join("\n");
   }
   // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
   if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
