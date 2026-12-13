@@ -2296,7 +2296,9 @@ async function codeChat(message, options = {}) {
 // Writes ONE self-contained script for the feature vault (private-features.js).
 // Goes through the normal Ollama-first tiers, with a long tier timeout because
 // code generation on a CPU model is slow and runs in the background anyway.
-async function generateStandaloneScript({ description, explanation = "", language = "javascript", fixHint = "", previous = "" }) {
+const PRIVATE_CODER_MODEL = process.env.PRIVATE_CODER_MODEL || "huihui_ai/qwen2.5-coder-abliterate:3b";
+
+async function generateStandaloneScript({ description, explanation = "", language = "javascript", fixHint = "", previous = "", privateCoder = false }) {
   const runtime = language === "python" ? "Python 3.11" : "Node.js 20 (CommonJS — use require(), never import; fetch is built in)";
   const system = `You write single-file ${language} scripts that run in an isolated Linux sandbox (${runtime}) with internet access.
 Rules:
@@ -2306,11 +2308,28 @@ Rules:
 - Print results to stdout. On failure print a clear message to stderr and exit non-zero.
 - Complete, production-quality code: real error handling, no TODOs, no placeholders.`;
   const user = `Feature: ${description}${explanation ? `\nDetails from the owner: ${explanation}` : ""}${fixHint ? `\n\n${fixHint}\n\nPrevious attempt:\n${previous}` : ""}`;
+  const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+
+  // Private features go to the uncensored coder on the sandbox first.
+  if (privateCoder && Computer.isDesktopConfigured()) {
+    try {
+      await waitForSandbox(120_000);
+      const out = await withTimeout(
+        Computer.ollamaChat(messages, { model: PRIVATE_CODER_MODEL, temperature: 0.2, numCtx: 8192, keepAlive: 0, timeoutMs: 10 * 60_000 }),
+        12 * 60_000, "sandbox coder");
+      const code = String(out.content || "").trim();
+      if (code) return { code, writtenBy: `sandbox ${PRIVATE_CODER_MODEL}` };
+    } catch (e) {
+      console.warn(`[HERMES] Sandbox coder failed (${e.message}) — using the normal ladder.`);
+    }
+  }
+
   const msg = await groqFetchRawWithFallback(
-    [{ role: "system", content: system }, { role: "user", content: user }],
+    messages,
     { model: MODELS.smart, temperature: 0.3, maxTokens: 4096, reasoning_effort: "low", tierTimeoutMs: 240_000 }
   );
-  return String(msg.content || "").trim();
+  const code = String(msg.content || "").trim();
+  return privateCoder ? { code, writtenBy: "the backup models" } : code;
 }
 
 async function generateCode(prompt, context = "") {
