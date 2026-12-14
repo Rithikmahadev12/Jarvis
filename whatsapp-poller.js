@@ -516,6 +516,7 @@ async function pollLoop(account) {
   let lastBeat   = 0;
   let errorCount = 0;
   let dupCount   = 0;
+  let shortUntil = 0;   // while set, poll briefly instead of holding the request open
 
   if (!_bootDelayDone) {
     const remaining = BOOT_DELAY_MS - (Date.now() - PROCESS_START);
@@ -550,7 +551,10 @@ async function pollLoop(account) {
     let waitAfter = 0;
 
     try {
-      const result = firstResult || await Sender.pollMessages(whatsappApiKey, offset ?? 0, 50, 25);
+      const short  = Date.now() < shortUntil;
+      if (short) await sleep(4000);
+      const result = firstResult || await Sender.pollMessages(whatsappApiKey, offset ?? 0, 50, short ? 1 : 25);
+      if (short && errorCount) console.log(`[WA-POLLER] ${userKey}: short poll worked after ${errorCount} error(s).`);
       firstResult = null;
       pollCount++;
 
@@ -652,6 +656,11 @@ async function pollLoop(account) {
         errorCount = 0;
         console.warn(`[WA-POLLER] 429 for ${userKey} — rate limited, waiting 60s.`);
       } else {
+        // Three 500s in a row: try short polls for 5 minutes and log whether they get through.
+        if (errorCount >= 3 && msg.includes("(500)") && Date.now() >= shortUntil) {
+          shortUntil = Date.now() + 5 * 60_000;
+          console.warn(`[WA-POLLER] ${userKey}: repeated 500s, switching to short polls for 5 min.`);
+        }
         waitAfter = Math.min(5_000 * Math.pow(2, errorCount - 1), 60_000);
         console.warn(`[WA-POLLER] Error #${errorCount} for ${userKey}: ${msg} — waiting ${waitAfter / 1000}s.`);
       }
