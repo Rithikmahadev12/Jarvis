@@ -180,34 +180,56 @@ function checkSyntax(language, code) {
   }
 }
 
-async function writeCode({ description, explanation, language, privateCoder }) {
+// Built-ins only: nothing gets installed in the sandbox, so any other package would crash on run.
+const PY_CHECK = `import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+names = set()
+for n in ast.walk(tree):
+    if isinstance(n, ast.Import): names.update(a.name.split(".")[0] for a in n.names)
+    elif isinstance(n, ast.ImportFrom) and n.module and not n.level: names.add(n.module.split(".")[0])
+bad = sorted(names - set(sys.stdlib_module_names))
+if bad: sys.exit("uses packages that are not installed: " + ", ".join(bad))
+`;
+
+async function findProblem(language, code) {
+  if (code.length < 20) return "no usable code was returned";
+  if (Buffer.byteLength(code) > MAX_CODE_BYTES) return "the code is too large to store";
+  if (language === "javascript") {
+    const syntax = checkSyntax(language, code);
+    if (syntax) return `syntax error: ${syntax}`;
+    const builtins = new Set(require("module").builtinModules);
+    const bad = [...code.matchAll(/\brequire\(\s*['"]([^'"]+)['"]\s*\)/g)]
+      .map(m => m[1].replace(/^node:/, "")).filter(n => !builtins.has(n));
+    return bad.length ? `uses packages that are not installed: ${bad.join(", ")}` : null;
+  }
+  const Computer = getComputer();
+  if (!Computer.isConfigured()) return null;   // no sandbox to check in
+  try {
+    await Computer.runCommand(`mkdir -p ${SANDBOX_DIR}`);
+    await Computer.writeFile(`${SANDBOX_DIR}/_check.py`, PY_CHECK);
+    await Computer.writeFile(`${SANDBOX_DIR}/_draft.py`, buildPrelude("python", {}) + code);
+    const r = await Computer.runCommand(`python3 ${SANDBOX_DIR}/_check.py ${SANDBOX_DIR}/_draft.py`, { timeoutMs: 30_000 });
+    return r.ok ? null : String(r.stderr || r.stdout || "failed the Python check").trim().slice(-500);
+  } catch { return null; }   // the check itself couldn't run
+}
+
+// Draft, check, hand the error back, redraft. Private jobs get three tries on the
+// sandbox coder, then one on the normal ladder. Code that fails is never saved.
+async function writeCode({ description, explanation, language, privateCoder, fixHint = "", previous = "" }) {
   const Groq = getGroq();
-  let writtenBy = null;
-  const draft = async (extra) => {
-    const out = await Groq.generateStandaloneScript({ description, explanation, language, ...extra });
-    if (out && typeof out === "object") { writtenBy = out.writtenBy; return stripArgsRedeclare(stripFences(out.code), language); }
-    return stripArgsRedeclare(stripFences(out), language);
-  };
-  let code = await draft({ privateCoder });
-  let err = checkSyntax(language, code);
-  if (err) {
-    // Second attempt: the same coder first, then the normal ladder if it still fails.
-    code = await draft({
-      privateCoder,
-      fixHint: `Your previous attempt failed to compile: ${err}. Use CommonJS require() — never ES module import — and return the whole corrected script.`,
-      previous: code,
-    });
-    err = checkSyntax(language, code);
+  const plan = privateCoder ? [true, true, true, false] : [false, false, false];
+  let writtenBy = null, problem = null;
+  for (const useCoder of plan) {
+    const out = await Groq.generateStandaloneScript({ description, explanation, language, privateCoder: useCoder, fixHint, previous });
+    const isObj = out && typeof out === "object";
+    writtenBy = isObj ? out.writtenBy : (privateCoder ? "the backup models" : null);
+    const code = stripArgsRedeclare(stripFences(isObj ? out.code : out), language);
+    problem = await findProblem(language, code);
+    if (!problem) return { code, writtenBy };
+    fixHint = `Your previous attempt was rejected: ${problem}. Use only built-ins and return the whole corrected script.`;
+    previous = code;
   }
-  if (err && privateCoder) {
-    code = await draft({ privateCoder: false });
-    writtenBy = "the backup models";
-    err = checkSyntax(language, code);
-  }
-  if (err) throw new Error(`the draft failed its syntax check twice (${oneLine(err, 120)})`);
-  if (code.length < 20) throw new Error("the model returned no usable code");
-  if (Buffer.byteLength(code) > MAX_CODE_BYTES) throw new Error("the generated code is too large to store");
-  return { code, writtenBy };
+  throw new Error(`every draft failed its checks (${oneLine(problem, 120)})`);
 }
 
 // ── GitHub (public features only) ─────────────────────────────────
@@ -328,7 +350,23 @@ async function runFeature(args, { T }) {
       return { reply: out ? `${rec.title} ran clean, ${T}:\n${oneLine(out.slice(0, 1500), 1500)}` : `${rec.title} ran clean, ${T} — it printed nothing.`, action: "FEATURE_RAN", intent: "run_feature" };
     }
     const errText = (r.stderr || out || "no output").trim().slice(-600);
-    return { reply: `${rec.title} ran into trouble, ${T} (exit ${r.exitCode}):\n${errText}`, action: "FEATURE_RUN_FAILED", intent: "run_feature" };
+    let repair = "";
+    try {
+      const fixed = await writeCode({
+        description: rec.description, explanation: rec.explanation, language: rec.language,
+        privateCoder: rec.visibility === "private",
+        fixHint: `The script crashed when run (exit ${r.exitCode}):\n${errText}\nFix the cause and return the whole script.`,
+        previous: rec.code,
+      });
+      rec.previousCode = rec.code;
+      rec.code = fixed.code;
+      rec.updatedAt = Date.now();
+      saveRecord(rec);
+      repair = `\nI've rewritten it to fix that${fixed.writtenBy ? ` (by ${fixed.writtenBy})` : ""}. Say "run ${rec.title}" to try again.`;
+    } catch (e) {
+      repair = `\nMy repair attempt failed too: ${oneLine(e.message, 140)}`;
+    }
+    return { reply: `${rec.title} ran into trouble, ${T} (exit ${r.exitCode}):\n${errText}${repair}`, action: "FEATURE_RUN_FAILED", intent: "run_feature" };
   } catch (e) {
     return { reply: `Couldn't get ${rec.title} running, ${T} — ${oneLine(e.message, 200)}`, action: "FEATURE_RUN_FAILED", intent: "run_feature" };
   }
