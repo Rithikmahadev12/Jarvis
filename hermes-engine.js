@@ -581,6 +581,30 @@ function withRuntime(messages, options, brain, model) {
   return messages.map((m, n) => n === i ? { ...m, content: `${m.content}\n\n${note}` } : m);
 }
 
+// Small local models sometimes TYPE a tool call as their answer instead of making one.
+function leakedToolCall(msg) {
+  if (!msg || (msg.tool_calls && msg.tool_calls.length)) return null;
+  const text = String(msg.content || "").replace(/<\|python_tag\|>|<\/?tool_call>|```(?:json)?/gi, "").trim();
+  const m = text.match(/^\[?\s*\{\s*"(?:type"\s*:\s*"function"\s*,\s*"(?:function"\s*:\s*\{\s*")?)?name"\s*:\s*"([\w.-]+)"\s*,\s*"(?:parameters|arguments)"\s*:([\s\S]*)$/);
+  if (!m) return null;
+  return { name: m[1], hasArgs: /:\s*(?:"[^"]+"|-?\d|true|false|\[\s*[^\]\s]|\{\s*")/.test(m[2]) };
+}
+
+// Sandbox call that never hands a raw tool blob to the user.
+async function sandboxReply(messages, options) {
+  const msg = await callSandboxOllama(messages, options);
+  const leak = leakedToolCall(msg);
+  if (!leak) return msg;
+  // Real arguments mean an action was wanted: let a stronger tier do it properly.
+  if (leak.hasArgs) throw new Error(`sandbox model typed a ${leak.name} call as text`);
+  // Empty arguments are noise: ask the same model again with no tools in reach.
+  console.warn(`[HERMES] Sandbox model typed an empty ${leak.name} call — asking again without tools.`);
+  const plain = { ...options, tools: undefined, tool_choice: undefined };
+  const again = await callSandboxOllama([...messages, { role: "system", content: "Answer the last message in one or two plain sentences. No JSON. You have no tools for this reply, so do not claim to have done anything." }], plain);
+  if (leakedToolCall(again)) throw new Error("sandbox model only produced tool-call text");
+  return again;
+}
+
 async function groqFetchRawWithFallback(messages, options = {}) {
   const now = Date.now();
 
@@ -605,7 +629,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   const sandboxTier = (Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
     ? {
         name: "self-hosted sandbox Ollama",
-        run: guarded("sandbox Ollama", () => callSandboxOllama(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), options), sandboxTimeoutMs),
+        run: guarded("sandbox Ollama", () => sandboxReply(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), options), sandboxTimeoutMs),
         onFail: () => { sandboxCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
         onOk: () => { sandboxCooldownUntil = 0; },
       } : null;
