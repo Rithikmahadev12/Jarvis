@@ -221,6 +221,7 @@ const MUTE_OFF = /^\s*(?:jarvis[,]?\s*)?(?:please\s+)?unmute\b|\bstart\s+talking
 
 app.use(cors());
 app.use(express.json({ limit: "30mb" }));
+require("./openai-compat")(app, process.env.PORT || 3000);
 
 // ── APPROVALS: Allow / Deny / Always cards + live activity feed ──
 // See approvals.js. The pill UI (public/approval-pill.js) and the Electron
