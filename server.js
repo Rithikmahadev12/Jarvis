@@ -5956,13 +5956,7 @@ async function boot() {
   Persistence.startAutoSync();
   require("./revamp-replies").startWatcher(); // tells the owner about business replies
 
-  // Retry any voice-clone job that didn't finish yet (e.g. E2B_API_KEY
-  // was only just added, or the sandbox hit a transient error) — see
-  // voice-clone-routes.js. Runs once now, then every 10 minutes.
-  VoiceClone.processPendingClones().catch((e) => console.warn("[VOICE-CLONE] boot sweep failed:", e.message));
-  setInterval(() => {
-    VoiceClone.processPendingClones().catch((e) => console.warn("[VOICE-CLONE] sweep failed:", e.message));
-  }, 10 * 60 * 1000);
+  // Voice-clone retry sweep removed: the feature isn't used, and each retry took an E2B sandbox.
 
   startServer();
 }
