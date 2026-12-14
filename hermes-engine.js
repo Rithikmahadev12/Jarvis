@@ -2312,15 +2312,17 @@ Rules:
 
   // Private features go to the uncensored coder on the sandbox first.
   if (privateCoder && Computer.isDesktopConfigured()) {
-    try {
-      await waitForSandbox(120_000);
-      const out = await withTimeout(
-        Computer.ollamaChat(messages, { model: PRIVATE_CODER_MODEL, temperature: 0.2, numCtx: 8192, keepAlive: 0, timeoutMs: 10 * 60_000 }),
-        12 * 60_000, "sandbox coder");
-      const code = String(out.content || "").trim();
-      if (code) return { code, writtenBy: `sandbox ${PRIVATE_CODER_MODEL}` };
-    } catch (e) {
-      console.warn(`[HERMES] Sandbox coder failed (${e.message}) — using the normal ladder.`);
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        await waitForSandbox(120_000);
+        const out = await withTimeout(
+          Computer.ollamaChat(messages, { model: PRIVATE_CODER_MODEL, temperature: 0.2, numCtx: 8192, keepAlive: 0, timeoutMs: 10 * 60_000 }),
+          12 * 60_000, "sandbox coder");
+        const code = String(out.content || "").trim();
+        if (code) return { code, writtenBy: `sandbox ${PRIVATE_CODER_MODEL}` };
+      } catch (e) {
+        console.warn(`[HERMES] Sandbox coder attempt ${attempt} failed (${e.message}).`);
+      }
     }
   }
 
