@@ -13,6 +13,7 @@ const fs   = require("fs");
 const path = require("path");
 const GroqKeys = require("./groq-keys");
 const LocalLLM = require("./local-llm");
+const { pickTools } = require("./tool-picker");
 const Computer = require("./computer");
 
 // ── CONFIG ─────────────────────────────────────────────────────
@@ -511,7 +512,18 @@ function slimMessagesForEmergency(messages, maxSystemChars = 6000, keepLast = 4)
 const OLLAMA_FIRST           = process.env.OLLAMA_FIRST !== "0";
 const OLLAMA_TIER_TIMEOUT_MS = Number(process.env.OLLAMA_TIER_TIMEOUT_MS) || 35_000;  // plain chat
 const OLLAMA_TOOL_TIMEOUT_MS = Number(process.env.OLLAMA_TOOL_TIMEOUT_MS) || 150_000; // tool calls
-const SANDBOX_TIMEOUT_MS     = 150_000; // covers a sandbox reinstall + slow CPU replies
+const SANDBOX_CHAT_TIMEOUT_MS = Number(process.env.SANDBOX_CHAT_TIMEOUT_MS) || 45_000;
+const SANDBOX_TOOL_TIMEOUT_MS = Number(process.env.SANDBOX_TOOL_TIMEOUT_MS) || 75_000;
+const SANDBOX_MAX_CTX = 8192;
+
+// Rough size in tokens, leaving room for the reply. Picks the memory window.
+function sandboxBudget(messages, options) {
+  const wantsTools = !!(options.tools && options.tools.length);
+  const numPredict = !wantsTools ? 300 : options.maxTokens > 1000 ? options.maxTokens : 600;
+  const chars = JSON.stringify(messages).length + JSON.stringify(options.tools || []).length;
+  const needed = Math.ceil(chars / 3.5) + numPredict;
+  return { numPredict, needed, numCtx: needed <= 4096 ? 4096 : SANDBOX_MAX_CTX };
+}
 
 function withTimeout(promise, ms, label) {
   let timer;
@@ -617,7 +629,11 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   //   • OLLAMA_FIRST=0 sends tool calls to the cloud tiers first again.
   const wantsTools = !!(options.tools && options.tools.length);
   const tierTimeoutMs = options.tierTimeoutMs || OLLAMA_TIER_TIMEOUT_MS; // cloud tiers
-  const sandboxTimeoutMs = options.tierTimeoutMs || (wantsTools ? OLLAMA_TOOL_TIMEOUT_MS : SANDBOX_TIMEOUT_MS);
+  const sandboxTimeoutMs = options.tierTimeoutMs || (wantsTools ? SANDBOX_TOOL_TIMEOUT_MS : SANDBOX_CHAT_TIMEOUT_MS);
+  const budget = sandboxBudget(messages, options);
+  // Too big for the window (large attachment): skip rather than silently truncate.
+  const fitsSandbox = budget.needed <= SANDBOX_MAX_CTX;
+  const sandboxOptions = { ...options, numCtx: budget.numCtx, numPredict: budget.numPredict, timeoutMs: sandboxTimeoutMs };
   const guarded = (label, run, ms = tierTimeoutMs) => async () => {
     const msg = await withTimeout(run(), ms, label);
     if (wantsTools && !toolCallsAreValid(msg, options.tools)) throw new Error(`${label} called a tool that doesn't exist`);
@@ -626,10 +642,10 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   };
 
   // Skipped while prewarmSandbox() is still in flight (Computer.isSandboxBooting()).
-  const sandboxTier = (Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
+  const sandboxTier = (fitsSandbox && Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
     ? {
         name: "self-hosted sandbox Ollama",
-        run: guarded("sandbox Ollama", () => sandboxReply(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), options), sandboxTimeoutMs),
+        run: guarded("sandbox Ollama", () => sandboxReply(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), sandboxOptions), sandboxTimeoutMs),
         onFail: () => { sandboxCooldownUntil = Date.now() + TIER_COOLDOWN_MS; },
         onOk: () => { sandboxCooldownUntil = 0; },
       } : null;
@@ -1944,13 +1960,13 @@ const TOOLS = [
 // decides for itself whether an action is needed and which one, and
 // the caller supplies `executeTool` to actually perform it. If no
 // tool fits, it just answers normally — same call either way.
-async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null, systemPromptOverride = null }) {
+async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null, systemPromptOverride = null, pickFrom = null }) {
   const T = userTitle || "Sir";
   // Callers may pass a SMALL subset of tools (the full set is ~80 tools /
   // ~12k tokens, more than Groq's 8k-per-minute cap allows in one request).
   // An empty array means "plain chat, no tools" — routed to the hosted
   // sandbox Ollama; a non-empty list means tool use — routed to cloud AI.
-  const toolList = Array.isArray(toolsOverride) ? toolsOverride : TOOLS;
+  const toolList = Array.isArray(toolsOverride) ? toolsOverride : pickTools(TOOLS, pickFrom ?? message, conversationHistory);
 
   const nowStr = (() => {
     try {
@@ -2064,7 +2080,7 @@ Current date/time for the user: ${nowStr}${tz ? ` (timezone: ${tz})` : ""}. Use 
         { role: "user", content: "Now generate the actual full content that was asked for and call type_text with it as the `text` argument (set new_file: true since an editor/app was just opened)." },
       ];
       const followupMsg = await groqFetchRawWithFallback(followupMessages, {
-        tools: TOOLS,
+        tools: TOOLS.filter(t => t.function.name === "type_text"),
         tool_choice: { type: "function", function: { name: "type_text" } },
         maxTokens: 1800,
         reasoning_effort: "low",
