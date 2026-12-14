@@ -929,7 +929,7 @@ async function ensureOllama(model = SANDBOX_OLLAMA_VISION_MODEL) {
     // before any real request. Without this the first earn-brain llmJson call
     // hits Ollama while it's still loading and gets a truncated/garbage JSON.
     console.log(`[COMPUTER] Warming up "${model}" — loading weights into sandbox memory...`);
-    const warmBody = JSON.stringify({ model, stream: false, keep_alive: -1, options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: "user", content: "ping" }] });
+    const warmBody = JSON.stringify({ model, stream: false, keep_alive: model === SANDBOX_OLLAMA_TEXT_MODEL ? -1 : "5m", options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: "user", content: "ping" }] });
     const warmPath = `/tmp/jarvis_ollama_warmup_${Date.now()}.json`;
     await desktopWriteFile(warmPath, warmBody);
     const warmup = await desktopRunCommand(
