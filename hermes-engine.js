@@ -617,6 +617,26 @@ async function sandboxReply(messages, options) {
   return again;
 }
 
+// Which brain wrote the last conversation reply. Asked about it, Jarvis answers
+// from this record; a small model guesses wrong.
+let lastBrain = null;
+function recordBrain(name, options) {
+  if (!options.runtimeInfo) return;
+  lastBrain = { name, at: Date.now() };
+  console.log(`[HERMES] Reply written by ${name}.`);
+}
+
+const BRAIN_QUESTION_RE = /^\W*(?:(?:hey|yo|ok)\W+)?(?:jarvis\W+)?(?:(?:(?:are|r)\s+)?(?:you|u)\s+(?:on|using|running(?:\s+on)?)\s+(?:the\s+|your\s+)?(?:sandbox|cloud|ollama|groq|gemini)\b|(?:what|which)\s+(?:model|brain|ai)\s+(?:are\s+(?:you|u)|r\s+u)\b)[\w\s]{0,25}\W*$/i;
+
+function brainReport(T) {
+  const sandbox = !Computer.isDesktopConfigured() ? "not set up" : Computer.isSandboxBooting() ? "still booting"
+    : Date.now() < sandboxCooldownUntil ? "resting after a failure" : "available";
+  const last = lastBrain
+    ? `My last reply came from ${lastBrain.name}, ${T}.`
+    : `No model has answered since my last restart, ${T}.`;
+  return `${last} The sandbox is ${sandbox}.`;
+}
+
 async function groqFetchRawWithFallback(messages, options = {}) {
   const now = Date.now();
 
@@ -675,6 +695,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
     try {
       const result = await tier.run();
       tier.onOk();
+      recordBrain(tier.name, options);
       return normalizeMessage(result);
     } catch (e) {
       lastErr = e;
@@ -689,6 +710,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   const groqModel = options.model || MODELS.smart;
   try {
     const result = await groqFetchRaw(withRuntime(messages, options, "Groq", groqModel), options);
+    recordBrain("Groq", options);
     return normalizeMessage(result);
   } catch (groqErr) {
     console.error(`[HERMES] Groq (last resort) also failed: ${groqErr.message}`);
@@ -699,6 +721,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
     if (/\b413\b|too large|tokens per minute/i.test(groqErr.message || "")) {
       try {
         const result = await groqFetchRaw(withRuntime(slim, plainOptions, "Groq", groqModel), plainOptions);
+        recordBrain("Groq", options);
         console.warn("[HERMES] Groq 413 recovered with a slim, tool-free request.");
         return normalizeMessage(result);
       } catch (slimErr) {
@@ -711,6 +734,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
         await waitForSandbox(45_000);
         if (Computer.isSandboxBooting()) throw new Error("sandbox is still booting");
         const result = await callSandboxOllama(withRuntime(slim, plainOptions, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), plainOptions);
+        recordBrain("self-hosted sandbox Ollama", options);
         console.warn("[HERMES] Answered by the self-hosted sandbox text model (emergency tier).");
         return normalizeMessage(result);
       } catch (sandboxErr) {
@@ -1962,6 +1986,7 @@ const TOOLS = [
 // tool fits, it just answers normally — same call either way.
 async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null, systemPromptOverride = null, pickFrom = null }) {
   const T = userTitle || "Sir";
+  if (BRAIN_QUESTION_RE.test(message)) return { reply: brainReport(T), toolCalls: [], usedTool: false };
   // Callers may pass a SMALL subset of tools (the full set is ~80 tools /
   // ~12k tokens, more than Groq's 8k-per-minute cap allows in one request).
   // An empty array means "plain chat, no tools" — routed to the hosted
