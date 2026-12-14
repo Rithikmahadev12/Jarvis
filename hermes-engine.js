@@ -35,7 +35,7 @@ const MODELS = {
   // Groq's own intelligence benchmarks (ahead of gpt-oss-120b) and is a
   // strong reasoning/coding model, so it's the default here. Override
   // with GROQ_MODEL_CODE if you'd rather pin something else.
-  code:  process.env.GROQ_MODEL_CODE || "qwen/qwen3.6-27b",
+  code:  process.env.GROQ_MODEL_CODE || "qwen/qwen3.8-27b",
 };
 
 // ── LEARNED INTENTS STORE ──────────────────────────────────────
@@ -512,14 +512,16 @@ function slimMessagesForEmergency(messages, maxSystemChars = 6000, keepLast = 4)
 const OLLAMA_FIRST           = process.env.OLLAMA_FIRST !== "0";
 const OLLAMA_TIER_TIMEOUT_MS = Number(process.env.OLLAMA_TIER_TIMEOUT_MS) || 35_000;  // plain chat
 const OLLAMA_TOOL_TIMEOUT_MS = Number(process.env.OLLAMA_TOOL_TIMEOUT_MS) || 150_000; // tool calls
-const SANDBOX_CHAT_TIMEOUT_MS = Number(process.env.SANDBOX_CHAT_TIMEOUT_MS) || 45_000;
-const SANDBOX_TOOL_TIMEOUT_MS = Number(process.env.SANDBOX_TOOL_TIMEOUT_MS) || 75_000;
+const SANDBOX_CHAT_TIMEOUT_MS = Number(process.env.SANDBOX_CHAT_TIMEOUT_MS) || 90_000;
+const SANDBOX_TOOL_TIMEOUT_MS = Number(process.env.SANDBOX_TOOL_TIMEOUT_MS) || 120_000;
 const SANDBOX_MAX_CTX = 8192;
 
 // Rough size in tokens, leaving room for the reply. Picks the memory window.
 function sandboxBudget(messages, options) {
   const wantsTools = !!(options.tools && options.tools.length);
-  const numPredict = !wantsTools ? 300 : options.maxTokens > 1000 ? options.maxTokens : 600;
+  // The short cap is for chat only. Code and file jobs keep what they asked for.
+  const chat = !!options.runtimeInfo;
+  const numPredict = !chat || options.maxTokens > 1000 ? (options.maxTokens || 1024) : wantsTools ? 600 : 300;
   const chars = JSON.stringify(messages).length + JSON.stringify(options.tools || []).length;
   const needed = Math.ceil(chars / 3.5) + numPredict;
   return { numPredict, needed, numCtx: needed <= 4096 ? 4096 : SANDBOX_MAX_CTX };
@@ -649,7 +651,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   //   • OLLAMA_FIRST=0 sends tool calls to the cloud tiers first again.
   const wantsTools = !!(options.tools && options.tools.length);
   const tierTimeoutMs = options.tierTimeoutMs || OLLAMA_TIER_TIMEOUT_MS; // cloud tiers
-  const sandboxTimeoutMs = options.tierTimeoutMs || (wantsTools ? SANDBOX_TOOL_TIMEOUT_MS : SANDBOX_CHAT_TIMEOUT_MS);
+  const sandboxTimeoutMs = options.tierTimeoutMs || (!options.runtimeInfo ? 150_000 : wantsTools ? SANDBOX_TOOL_TIMEOUT_MS : SANDBOX_CHAT_TIMEOUT_MS);
   const budget = sandboxBudget(messages, options);
   // Too big for the window (large attachment): skip rather than silently truncate.
   const fitsSandbox = budget.needed <= SANDBOX_MAX_CTX;
@@ -662,7 +664,7 @@ async function groqFetchRawWithFallback(messages, options = {}) {
   };
 
   // Skipped while prewarmSandbox() is still in flight (Computer.isSandboxBooting()).
-  const sandboxTier = (fitsSandbox && Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
+  const sandboxTier = (!options.skipSandbox && fitsSandbox && Computer.isDesktopConfigured() && now >= sandboxCooldownUntil && !Computer.isSandboxBooting())
     ? {
         name: "self-hosted sandbox Ollama",
         run: guarded("sandbox Ollama", () => sandboxReply(withRuntime(messages, options, "Sandbox Ollama", Computer.SANDBOX_OLLAMA_TEXT_MODEL), sandboxOptions), sandboxTimeoutMs),
@@ -2342,7 +2344,8 @@ async function codeChat(message, options = {}) {
   };
 
   try {
-    const msg = await groqFetchRawWithFallback(messages, fetchOpts);
+    // Straight to the code model. The normal chain would hand this to the small sandbox model first.
+    const msg = await groqFetchRaw(messages, fetchOpts);
     const reply = (msg.content || "").trim();
     if (!reply) throw new Error("Empty response from code model");
     return { reply, model: MODELS.code, source: "groq_code" };
@@ -2350,7 +2353,7 @@ async function codeChat(message, options = {}) {
     // Coding model unavailable/renamed/rate-limited — fall back to the
     // general smart model rather than failing the whole request.
     console.error("[HERMES] Code model failed, falling back to smart model:", e.message);
-    const msg = await groqFetchRawWithFallback(messages, { ...fetchOpts, model: MODELS.smart, reasoning_effort: null });
+    const msg = await groqFetchRawWithFallback(messages, { ...fetchOpts, model: MODELS.smart, reasoning_effort: null, skipSandbox: true });
     const reply = (msg.content || "").trim();
     if (!reply) throw new Error("Empty response from fallback model");
     return { reply, model: MODELS.smart, source: "groq_code_fallback" };
@@ -2393,7 +2396,7 @@ Rules:
 
   const msg = await groqFetchRawWithFallback(
     messages,
-    { model: MODELS.smart, temperature: 0.3, maxTokens: 4096, reasoning_effort: "low", tierTimeoutMs: 240_000 }
+    { model: MODELS.smart, temperature: 0.3, maxTokens: 4096, reasoning_effort: "low", tierTimeoutMs: 240_000, skipSandbox: true }
   );
   const code = String(msg.content || "").trim();
   return privateCoder ? { code, writtenBy: "the backup models" } : code;
@@ -2409,7 +2412,7 @@ ${context}`,
     },
     { role: "user", content: prompt },
   ];
-  const code = await groqFetch(messages, MODELS.smart, 0.3, 2048);
+  const code = await groqFetch(messages, MODELS.smart, 0.3, 2048, { skipSandbox: true });
   return code.replace(/^```[\w]*\n?/gm, "").replace(/```$/gm, "").trim();
 }
 
