@@ -388,7 +388,7 @@ async function attemptClone(user) {
       || stderrTail
       || stdoutTail
       || "No output at all from the clone step — likely killed by the timeout before it could finish.";
-    return setJob(user, { status: "failed", reason: diagnostic });
+    return setJob(user, { status: "failed", reason: `exit ${result.exitCode}: ${diagnostic}` });
   } catch (e) {
     return setJob(user, { status: "failed", reason: `${e.name || "Error"}: ${e.message}` });
   }
