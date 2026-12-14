@@ -5700,6 +5700,7 @@ app.post("/api/chat", async (req, res) => {
     try {
       const toolResult = await Groq.chatWithTools({
         message:             enrichedMessage,
+        pickFrom:            message,
         userTitle:           T,
         memories,
         context:             moodContext,
