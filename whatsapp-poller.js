@@ -657,10 +657,10 @@ async function pollLoop(account) {
       const is409 = msg.includes("409") || msg.includes("1752041") || msg.toLowerCase().includes("duplicate");
       const is429 = msg.includes("429") || msg.includes("130429")  || msg.toLowerCase().includes("exceeded");
 
-      if (/OAuthException|Bearer token|\(401\)/i.test(msg)) {
+      if (/Bearer token|Authentication Error|\(401\)/i.test(msg)) {
         waitAfter = 5 * 60_000;
         console.error(`[WA-POLLER] ❌ WhatsApp REJECTED the API key for ${userKey} (ends …${String(whatsappApiKey).slice(-4)}). ` +
-          `Copy a fresh key from the agent's chat info in WhatsApp into WHATSAPP_OWNER_API_KEY on Render. Retrying in 5 min.`);
+          `Copy a fresh key from the agent's chat info in WhatsApp into WHATSAPP_OWNER_API_KEY on Render. Retrying in 5 min. ${msg}`);
       } else if (is409) {
         dupCount++;
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
