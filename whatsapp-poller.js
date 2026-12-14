@@ -510,7 +510,8 @@ const activeLoops = new Map();
 const pollLocks   = new Map();
 
 async function pollLoop(account) {
-  const { userKey, whatsappApiKey } = account;
+  const { userKey } = account;
+  let { whatsappApiKey } = account;
   let offset     = null;
   let pollCount  = 0;
   let lastBeat   = 0;
@@ -549,6 +550,15 @@ async function pollLoop(account) {
     if (pollLocks.get(userKey)) { await sleep(500); continue; }
     pollLocks.set(userKey, true);
     let waitAfter = 0;
+
+    // Pick up a changed key (env var, B2 restore, or re-registration) without a restart.
+    const currentKey = Manager.getAccount(userKey)?.whatsappApiKey;
+    if (currentKey && currentKey !== whatsappApiKey) {
+      console.log(`[WA-POLLER] ${userKey}: API key changed — switching to the new one.`);
+      whatsappApiKey = currentKey;
+      offset      = null;
+      firstResult = null;
+    }
 
     try {
       const short  = Date.now() < shortUntil;
@@ -647,7 +657,11 @@ async function pollLoop(account) {
       const is409 = msg.includes("409") || msg.includes("1752041") || msg.toLowerCase().includes("duplicate");
       const is429 = msg.includes("429") || msg.includes("130429")  || msg.toLowerCase().includes("exceeded");
 
-      if (is409) {
+      if (/OAuthException|Bearer token|\(401\)/i.test(msg)) {
+        waitAfter = 5 * 60_000;
+        console.error(`[WA-POLLER] ❌ WhatsApp REJECTED the API key for ${userKey} (ends …${String(whatsappApiKey).slice(-4)}). ` +
+          `Copy a fresh key from the agent's chat info in WhatsApp into WHATSAPP_OWNER_API_KEY on Render. Retrying in 5 min.`);
+      } else if (is409) {
         dupCount++;
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
         console.warn(`[WA-POLLER] 🔒 Mid-run 409 for ${userKey} (${dupCount}) — waiting ${waitAfter / 60000} min.`);

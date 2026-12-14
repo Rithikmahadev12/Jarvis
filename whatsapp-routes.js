@@ -32,7 +32,7 @@ function boot() {
   // start a "bootstrap" poller that listens on the owner's key BEFORE
   // they're registered. The owner adds WHATSAPP_OWNER_API_KEY to .env
   // for this bootstrap phase.
-  const ownerKey = process.env.WHATSAPP_OWNER_API_KEY;
+  const ownerKey = Manager.envOwnerKey();
   const owner    = Manager.getOwnerAccount();
 
   if (ownerKey && !owner) {

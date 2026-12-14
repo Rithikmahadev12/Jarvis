@@ -33,8 +33,28 @@ function ensureDir() {
 
 function load() {
   ensureDir();
-  try { return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, "utf8")); }
+  let accounts;
+  try { accounts = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, "utf8")); }
   catch { return {}; }
+
+  // WHATSAPP_OWNER_API_KEY beats the saved copy. Without this, a key you rotate
+  // on Render is ignored forever because the old one is still in this file.
+  const envKey = envOwnerKey();
+  if (envKey) {
+    for (const a of Object.values(accounts)) {
+      if (a.role === "owner") a.whatsappApiKey = envKey;
+    }
+  }
+  return accounts;
+}
+
+// Tolerates pasted quotes, spaces or a leading "Bearer " in the env value.
+function envOwnerKey() {
+  return String(process.env.WHATSAPP_OWNER_API_KEY || "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/^Bearer\s+/i, "")
+    .trim();
 }
 
 function save(accounts) {
@@ -207,6 +227,7 @@ function setLastWeeklyReport(nameOrKey, isoTimestamp) {
 }
 
 module.exports = {
+  envOwnerKey,
   registerAccount,
   getAccount,
   getAccountByApiKey,
