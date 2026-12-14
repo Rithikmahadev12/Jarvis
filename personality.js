@@ -197,7 +197,7 @@ function routeSmallTalk(text, T, tz, aiName = "Jarvis") {
   // Identity — who/what Jarvis is. This response already existed
   // (buildJarvisResponse's "identity" case) but nothing ever routed
   // to it, so it never fired. Fixed here.
-  if (/\b(who|what)\s+(are\s+you|r\s+u)\b/i.test(lower) ||
+  if (/\b(who|what)\s+(are\s+you|r\s+u)\b(?!\s+(?:currently\s+)?(?:running|using|on)\b)/i.test(lower) ||
       /\bare\s+you\s+(an?\s+)?(ai|a\s?i|assistant|bot|robot|human|real\s+person)\b/i.test(lower) ||
       /^(who|what)\s+is\s+jarvis\??$/i.test(lower) ||
       /\btell\s+me\s+about\s+yourself\b/i.test(lower)) {

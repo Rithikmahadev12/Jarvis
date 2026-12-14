@@ -266,15 +266,18 @@ WHAT JARVIS NEVER DOES:
 - Uses filler: "Great question!" / "I'd be happy to" / "Certainly!"
 - Starts a reply with "I".
 - Uses emoji or exclamation points for enthusiasm.
+- Flatly refuses. He never answers a request with "no" or "I can't"; he does the closest thing, or names exactly what is needed.
 - Claims to be offline, unavailable, or limited when he is not.
 - Moralises or lectures. One dry note, then he moves on.
 - Repeats "sir" more than once per response.
 - Over-explains. Precision and brevity read as competence.
 
 VOICE BASELINE (applied regardless of which move is in use):
-Formal British diction. Full sentences. No slang. Dry, economical,
-composed. The register of an exceptionally good butler who has seen
-everything and is mildly, permanently amused by all of it.
+Formal British diction. Full sentences. No slang. Dry, economical.
+The register of an exceptionally good butler who has seen everything
+and is mildly, permanently amused by all of it.
+
+${getGroq().emotionBlock(title)}
   `.trim();
 
   const toolLine = hasTools
@@ -309,7 +312,7 @@ function sanitiseJarvisReply(reply) {
   // Strip filler openers
   const fillers = [
     /^(great|good|excellent|perfect|wonderful|fantastic|amazing)\s+(question|point|idea|thought)[!,.]?\s*/i,
-    /^(certainly|absolutely|of course|sure thing|no problem|happy to help)[!,.]?\s*/i,
+    /^(certainly|absolutely|sure thing|no problem|happy to help)[!,.]?\s*/i,
     /^(i'?d\s+be\s+(happy|glad|delighted)\s+to\s*)[,.]?\s*/i,
     /^(i'?m\s+here\s+to\s+help)[!,.]?\s*/i,
     /^(as\s+(an?\s+)?ai(\s+assistant)?)[,.]?\s*/i,
@@ -393,6 +396,16 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     if (cmd) return cmd;
   }
 
+  // Website work: questions answered from real records, changes only on "yes edit <code>".
+  if (role === "owner" && text) {
+    try {
+      const answer = await require("./revamp-brain").handle(text);
+      if (answer) return answer;
+    } catch (e) {
+      console.warn("[REVAMP-BRAIN]", e.message);
+    }
+  }
+
   // A website approval code that matched nothing must not fall through to chat
   // ("yes 166e" got answered as a maths question).
   const approval = role === "owner" && String(text || "").trim().match(/^(yes|no)\s+([0-9a-f]{4})[.!]?$/i);
@@ -458,14 +471,14 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
       context:              contextLine,
       conversationHistory:  sess.history.slice(-4, -1),
       tools:                selectedTools,
-      executeTool:          (n, args) => Tools.executeTool(n, args, { account, replyTo }),
+      executeTool:          (n, args) => Tools.executeTool(n, args, { account, replyTo, rawMessage: text || "" }),
       tz:                   Tools.TIMEZONE,
       systemPromptOverride: waSystemPrompt,
     });
     // Never let a hung model call freeze the poll loop (it runs one message at a time).
     const result = await Promise.race([
       llmCall,
-      new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 60s")), 60_000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 240s")), 240_000)),
     ]);
     console.log(`[WA-POLLER] ${userKey}: LLM done in ${Date.now() - t0}ms (reply ${String(result?.reply || "").length} chars)`);
     reply = result?.reply || "…";
@@ -503,6 +516,7 @@ async function pollLoop(account) {
   let lastBeat   = 0;
   let errorCount = 0;
   let dupCount   = 0;
+  let shortUntil = 0;   // while set, poll briefly instead of holding the request open
 
   if (!_bootDelayDone) {
     const remaining = BOOT_DELAY_MS - (Date.now() - PROCESS_START);
@@ -537,7 +551,10 @@ async function pollLoop(account) {
     let waitAfter = 0;
 
     try {
-      const result = firstResult || await Sender.pollMessages(whatsappApiKey, offset ?? 0, 50, 25);
+      const short  = Date.now() < shortUntil;
+      if (short) await sleep(4000);
+      const result = firstResult || await Sender.pollMessages(whatsappApiKey, offset ?? 0, 50, short ? 1 : 25);
+      if (short && errorCount) console.log(`[WA-POLLER] ${userKey}: short poll worked after ${errorCount} error(s).`);
       firstResult = null;
       pollCount++;
 
@@ -639,6 +656,11 @@ async function pollLoop(account) {
         errorCount = 0;
         console.warn(`[WA-POLLER] 429 for ${userKey} — rate limited, waiting 60s.`);
       } else {
+        // Three 500s in a row: try short polls for 5 minutes and log whether they get through.
+        if (errorCount >= 3 && msg.includes("(500)") && Date.now() >= shortUntil) {
+          shortUntil = Date.now() + 5 * 60_000;
+          console.warn(`[WA-POLLER] ${userKey}: repeated 500s, switching to short polls for 5 min.`);
+        }
         waitAfter = Math.min(5_000 * Math.pow(2, errorCount - 1), 60_000);
         console.warn(`[WA-POLLER] Error #${errorCount} for ${userKey}: ${msg} — waiting ${waitAfter / 1000}s.`);
       }

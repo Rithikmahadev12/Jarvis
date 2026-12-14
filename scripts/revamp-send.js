@@ -7,9 +7,9 @@
 //   • the job is marked "contacting" and saved BEFORE the form is
 //     touched, so a crash or a second run can never send it twice
 //   • one Submit click per business, never retried
-//   • no usable form / CAPTCHA / unknown required field → "manual":
-//     you get the details on WhatsApp instead
-//   • no email or text fallback is ever used
+//   • no usable form / CAPTCHA / unknown required field → one email to the
+//     address they publish. CAPTCHAs are never bypassed.
+//   • no way to reach them → the preview is discarded, nothing for you to do
 // ═══════════════════════════════════════════════════════════════
 
 const Persistence = require("../persistence");
@@ -26,6 +26,7 @@ const PULL_FILES = [
   "agentmail-inboxes.json",
   "agentphone-state.json",
   "outreach-contacted.json",  // markContacted() appends to this, so it must be pulled first
+  "outreach-optout.json",     // never email someone who said stop
 ];
 
 function markContacted(business) {
@@ -33,13 +34,35 @@ function markContacted(business) {
   catch (e) { log(`Could not record contact in the outreach list: ${e.message}`); }
 }
 
-function manualNote(job, reason) {
+/** Form unusable: email their published address once, otherwise drop the preview. */
+async function emailOrDiscard(job, why) {
   const b = job.business;
-  return `Couldn't send ${b.name} automatically: ${reason}\n\n` +
-    `Preview: ${job.previewUrl}\n` +
-    (b.contact_url ? `Contact page: ${b.contact_url}\n` : "") +
-    (b.phone ? `Phone: ${b.phone}\n` : "") + (b.email ? `Email: ${b.email}\n` : "") +
-    `\nMessage to paste:\n${job.message.text}`;
+  const Outreach = require("../outreach-agent");
+  const Mail = require("../agent-mail");
+  let problem = !b.email ? "they publish no email address" : "";
+  if (!problem && Outreach.isOptedOut(b)) problem = "they are on the do-not-contact list";
+
+  if (!problem) {
+    const inbox = await Mail.getOrCreateInbox("business-outreach");
+    // reserve first so a crash can never email them twice
+    job.status = "contacting"; job.contactingAt = new Date().toISOString();
+    await Store.putJob(job);
+    const r = inbox.error ? inbox : await Mail.sendMessage(inbox.inbox_id, { to: b.email, subject: job.message.subject, text: job.message.text });
+    if (!r.error) {
+      job.status = "submitted"; job.reason = null; job.result = { outcome: "email" }; job.finishedAt = new Date().toISOString();
+      await Store.putJob(job);
+      markContacted(b);
+      await notifyOwner(`${why} So I emailed ${b.name} at ${b.email} instead. I'll tell you if they reply.`);
+      return "submitted";
+    }
+    problem = `the email failed (${r.error})`;
+  }
+
+  job.status = "declined"; job.reason = `${why} Also, ${problem}.`; job.declinedAt = new Date().toISOString();
+  await Store.putJob(job);
+  await require("../revamp").tearDownPreview(job);
+  await notifyOwner(`Dropped ${b.name}: ${why} Also, ${problem}. Preview taken down, nothing for you to do.`);
+  return "discarded";
 }
 
 async function main() {
@@ -55,9 +78,8 @@ async function main() {
   for (const job of jobs) {
     const b = job.business;
     if (!b.contact_url) {
-      job.status = "manual"; job.reason = "No contact form was found.";
-      await Store.putJob(job); tally.manual++;
-      await notifyOwner(manualNote(job, job.reason));
+      const r = await emailOrDiscard(job, "They have no contact form.");
+      tally[r] = (tally[r] || 0) + 1;
       continue;
     }
 
@@ -72,7 +94,14 @@ async function main() {
       business: b, screenshotDir: "artifacts",
     });
 
-    job.status = r.status;                      // submitted | manual | failed | uncertain
+    // "manual" means Submit was never clicked, so emailing can't double-contact them.
+    if (r.status === "manual") {
+      const out = await emailOrDiscard(job, `Their form couldn't be used (${r.reason || "unknown problem"}).`);
+      tally[out] = (tally[out] || 0) + 1;
+      continue;
+    }
+
+    job.status = r.status;                      // submitted | failed | uncertain
     job.reason = r.reason || null;
     job.result = { outcome: r.outcome || null, evidence: r.evidence || {} };
     job.finishedAt = new Date().toISOString();
@@ -84,9 +113,9 @@ async function main() {
     if (r.status === "submitted") {
       await notifyOwner(`Sent to ${b.name} (${r.outcome === "confirmation-message" ? "their site showed a confirmation" : "form submitted, no confirmation text seen"}).`);
     } else if (r.status === "uncertain") {
-      await notifyOwner(`Submitted ${b.name}'s form but the page showed an error, so I can't tell if it went through. I did NOT retry. Check ${b.contact_url} if you want to be sure.`);
+      await notifyOwner(`Submitted ${b.name}'s form but the page showed an error, so I can't tell if it went through. I did NOT retry.`);
     } else {
-      await notifyOwner(manualNote(job, r.reason || "unknown problem"));
+      await notifyOwner(`Couldn't send to ${b.name}: ${r.reason || "unknown problem"}. Text "discard ${job.id}" to drop it.`);
     }
   }
 

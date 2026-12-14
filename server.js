@@ -3918,6 +3918,14 @@ function handleForgetBoard(topic, T) {
 
 // ── NEW: Feature draft/ship handlers ─────────────────────────
 async function handleFeatureDraft(message, T) {
+  // New flow (private-features.js): the feature is built as a standalone script,
+  // saved to the database, and committed to GitHub as its own file unless the
+  // message says to keep it private. LEGACY_FEATURE_PR=1 restores the old
+  // "rewrite a core file and open a PR" behaviour.
+  if (process.env.LEGACY_FEATURE_PR !== "1") {
+    const Features = require("./private-features");
+    return await Features.handleTool("add_feature", { description: message }, { T, rawMessage: message, wait: true });
+  }
   if (!process.env.GITHUB_TOKEN || !process.env.GITHUB_REPO) {
     return {
       reply:  `GitHub isn't configured, ${T}. Add GITHUB_TOKEN and GITHUB_REPO to your .env file, then try again.`,
@@ -4037,6 +4045,14 @@ async function executeAssistantTool(name, args, ctx) {
   const { T, userTimezone, userName, sessionId, fromPhone } = ctx;
 
   switch (name) {
+    // ── feature vault (private-features.js) ──
+    case "add_feature":
+    case "run_feature":
+    case "list_features":
+    case "delete_feature": {
+      const Features = require("./private-features");
+      return await Features.handleTool(name, args, { T, rawMessage: ctx.rawMessage || "" });
+    }
     // ── earning + money tools (see earn-brain.js, earn-lab.js, wallet-ops.js) ──
     case "find_ways_to_earn": {
       EarnBrain.runCycle({ trigger: "voice", focus: String(args.focus || "") }).catch(() => {});
@@ -5684,12 +5700,13 @@ app.post("/api/chat", async (req, res) => {
     try {
       const toolResult = await Groq.chatWithTools({
         message:             enrichedMessage,
+        pickFrom:            message,
         userTitle:           T,
         memories,
         context:             moodContext,
         conversationHistory: getSessionHistory(sessionId),
         tz:                  userTimezone,
-        executeTool: (name, args) => executeAssistantTool(name, args, { T, userTimezone, userName, moodContext, sessionId, fromPhone }),
+        executeTool: (name, args, extra) => executeAssistantTool(name, args, { T, userTimezone, userName, moodContext, sessionId, fromPhone, rawMessage: (extra && extra.message) || message }),
       });
 
       if (toolResult.reply) {
@@ -5939,13 +5956,7 @@ async function boot() {
   Persistence.startAutoSync();
   require("./revamp-replies").startWatcher(); // tells the owner about business replies
 
-  // Retry any voice-clone job that didn't finish yet (e.g. E2B_API_KEY
-  // was only just added, or the sandbox hit a transient error) — see
-  // voice-clone-routes.js. Runs once now, then every 10 minutes.
-  VoiceClone.processPendingClones().catch((e) => console.warn("[VOICE-CLONE] boot sweep failed:", e.message));
-  setInterval(() => {
-    VoiceClone.processPendingClones().catch((e) => console.warn("[VOICE-CLONE] sweep failed:", e.message));
-  }, 10 * 60 * 1000);
+  // Voice-clone retry sweep removed: the feature isn't used, and each retry took an E2B sandbox.
 
   startServer();
 }

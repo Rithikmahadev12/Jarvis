@@ -388,7 +388,7 @@ async function attemptClone(user) {
       || stderrTail
       || stdoutTail
       || "No output at all from the clone step — likely killed by the timeout before it could finish.";
-    return setJob(user, { status: "failed", reason: diagnostic });
+    return setJob(user, { status: "failed", reason: `exit ${result.exitCode}: ${diagnostic}` });
   } catch (e) {
     return setJob(user, { status: "failed", reason: `${e.name || "Error"}: ${e.message}` });
   }
@@ -440,16 +440,24 @@ function activateCloneIfReady(user, job, loadProfilesFn, saveProfilesFn) {
   saveProfilesFn(profiles);
 }
 
+const MAX_SWEEP_ATTEMPTS = 3;
+
 // Retries any job that isn't "ready" yet — e.g. E2B_API_KEY was just
 // added, or the sandbox had a transient error last time. Safe to call
 // on a schedule; a no-op when there's nothing pending.
 async function processPendingClones() {
   const jobs = loadJobs();
-  const retryable = Object.keys(jobs).filter((u) => jobs[u].status === "failed" || jobs[u].status === "pending");
+  // Each try can build a sandbox and install the engine, so stop after a few.
+  const retryable = Object.keys(jobs).filter((u) => (jobs[u].status === "failed" || jobs[u].status === "pending") && (jobs[u].attempts || 0) < MAX_SWEEP_ATTEMPTS);
   if (!retryable.length) return;
   console.log(`[VOICE-CLONE] Retrying ${retryable.length} unfinished clone job(s) on Jarvis's computer...`);
   for (const user of retryable) {
+    const attempts = (jobs[user].attempts || 0) + 1;
+    setJob(user, { attempts });
     const job = await attemptClone(user);
+    if (job && job.status !== "ready") {
+      console.warn(`[VOICE-CLONE] "${user}" attempt ${attempts}/${MAX_SWEEP_ATTEMPTS} failed: ${String(job.reason || "unknown").slice(-300)}`);
+    }
     activateCloneIfReady(user, job, loadProfilesDirect, saveProfilesDirect);
   }
 }
@@ -500,7 +508,7 @@ function register(app, { loadProfiles, saveProfiles }) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, "reference.wav"), buf);
 
-    setJob(key, { status: "pending", reason: "Starting — this can take a while on the very first clone." });
+    setJob(key, { status: "pending", attempts: 0, reason: "Starting — this can take a while on the very first clone." });
     res.json({
       success: false,
       status: "pending",
@@ -526,7 +534,7 @@ function register(app, { loadProfiles, saveProfiles }) {
   app.post("/api/voice-clone/retry/:user", async (req, res) => {
     const user = req.params.user;
     const key = safeKey(user);
-    setJob(key, { status: "pending", reason: "Retrying on Jarvis's computer…" });
+    setJob(key, { status: "pending", attempts: 0, reason: "Retrying on Jarvis's computer…" });
     res.json({ success: false, status: "pending", reason: "Retrying — this can take a while, check back shortly." });
 
     attemptClone(user)

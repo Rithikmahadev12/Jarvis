@@ -81,6 +81,9 @@ const SYNONYMS = {
   calendar: ["calendar"], meeting: ["calendar", "teams"], appointment: ["calendar", "appointment"],
   call: ["call"], phone: ["phone", "call"], text: ["message"],
   outreach: ["outreach", "revamp"], website: ["website"], leads: ["businesses"],
+  // feature vault (private-features.js)
+  features: ["feature"], private: ["feature"], vault: ["feature"], implement: ["feature"],
+  build: ["feature"], tool: ["feature"], delete: ["feature"], remove: ["feature"],
 };
 
 function stemMatch(word, part) {
@@ -226,7 +229,7 @@ function handleNative(name, args, { account, T, replyTo }) {
 }
 
 // ── public: run one tool for a WhatsApp user ─────────────────────
-async function executeTool(name, args, { account, replyTo = null }) {
+async function executeTool(name, args, { account, replyTo = null, rawMessage = "" }) {
   const T = account.name || "Sir";
   const isOwner = account.role === "owner";
   args = args && typeof args === "object" ? args : {};
@@ -237,6 +240,18 @@ async function executeTool(name, args, { account, replyTo = null }) {
   }
   if (!isOwner && !NON_OWNER_TOOLS.has(name)) {
     return { reply: `That one's owner-only over WhatsApp, ${T}.` };
+  }
+
+  // Feature vault: add / run / list / delete features. Building happens in the
+  // background and the result is texted back, so a slow model never hits the
+  // poller's 60s limit.
+  if (name === "add_feature" || name === "run_feature" || name === "list_features" || name === "delete_feature") {
+    const Features = require("./private-features");
+    return Features.handleTool(name, args, {
+      T,
+      rawMessage,
+      notify: (text) => Sender.sendText(account.whatsappApiKey, text, replyTo || null),
+    });
   }
 
   const native = handleNative(name, args, { account, T, replyTo });

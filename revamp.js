@@ -102,9 +102,12 @@ async function approveJobs(jobs, decision) {
 async function tearDownPreview(job) {
   try {
     const V = require("./revamp-vercel");
-    const acct = job.vercel && V.accountByIndex(job.vercel.accountIndex);
-    if (acct && job.vercel.projectId) await V.deleteProject(acct, job.vercel.projectId);
-  } catch { /* best effort: frees a Vercel slot, nothing else depends on it */ }
+    if (!job.vercel || !job.vercel.projectId) return "I have no record of its Vercel project; delete it in the Vercel dashboard.";
+    const acct = V.accountByIndex(job.vercel.accountIndex);
+    if (!acct) return `VERCEL_TOKEN${job.vercel.accountIndex > 1 ? job.vercel.accountIndex : ""} isn't set on this server.`;
+    const r = await V.deleteProject(acct, job.vercel.projectId);
+    return r.ok ? "" : `Vercel refused the delete (HTTP ${r.status}).`;
+  } catch (e) { return e.message; }
 }
 
 /** Voice/WhatsApp entry: query is a code or business name, or empty when there's exactly one pending. */
@@ -133,12 +136,48 @@ async function approve({ query, decision }) {
 
 /** WhatsApp hook. Returns reply text if it handled the message, else null (so normal chat is untouched). */
 async function processOwnerApproval(text) {
+  // Answered from the saved records: the chat model can't see what the send job did.
+  const asked = String(text || "").trim().toLowerCase().replace(/[?.!]+$/, "");
+  if (/^what did (you|u) (email|send)( to)?( them)?$/.test(asked)) {
+    const last = (await Store.listJobs({ status: "submitted" }))
+      .sort((x, y) => String(x.finishedAt).localeCompare(String(y.finishedAt))).pop();
+    if (!last) return "I have no record of a sent message.";
+    const how = last.result?.outcome === "email" ? `by email to ${last.business.email}` : "through their contact form";
+    return `Last one: ${last.business.name}, ${how}.\n\nSubject: ${last.message.subject}\n\n${last.message.text}`;
+  }
+  // "discard bd78" works at any stage; "discard all" covers everything never delivered to them.
+  // Any "discard ..." is answered here so chat can never pretend it did something.
+  const said = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
+  if (/^discard\b/.test(said)) {
+    const drop = said.match(/^discard\s+(all|[0-9a-f]{4})(?:\s+(?:old\s+)?previews?)?$/);
+    if (!drop) return 'Say "discard bd78" (with the preview code) or "discard all".';
+    const jobs = (await Store.listJobs()).filter(j => drop[1] === "all"
+      ? ["awaiting_approval", "approved", "manual", "failed"].includes(j.status) || (j.status === "declined" && !j.takenDownAt)
+      : j.id === drop[1]);
+    if (!jobs.length) return drop[1] === "all" ? "Nothing left to discard." : `I found no preview with code ${drop[1]}.`;
+    const lines = [];
+    for (const job of jobs) {
+      job.status = "declined";
+      job.declinedAt = job.declinedAt || new Date().toISOString();
+      const problem = await tearDownPreview(job);
+      if (!problem) job.takenDownAt = new Date().toISOString();
+      await Store.putJob(job);
+      lines.push(`${job.business.name} (${job.id}): ${problem ? `discarded, but the site is STILL UP: ${problem}` : "discarded and site deleted"}`);
+    }
+    return lines.join("\n");
+  }
   // "delete old previews" / "clear previews": skip everything waiting and take the sites down.
   if (/^(delete|clear|remove)( all| the)?( old)? previews?[.!]?$/i.test(String(text || "").trim())) {
-    const waiting = await awaiting();
-    if (!waiting.length) return `No waiting previews found. ${await require("./persistence").diagnose("revamp/jobs/")}`;
-    const done = await approveJobs(waiting, "no");
-    return `Deleted ${done.length} preview(s): ${done.map(j => `${j.business.name} (${j.id})`).join(", ")}. Nothing was sent.`;
+    // Approved-but-unsent counts too, or a later send run would still message them.
+    const open = [...await awaiting(), ...await Store.listJobs({ status: "approved" })];
+    if (!open.length) return `No unsent previews found. ${await require("./persistence").diagnose("revamp/jobs/")}`;
+    for (const job of open) {
+      job.status = "declined";
+      job.declinedAt = new Date().toISOString();
+      await Store.putJob(job);
+      await tearDownPreview(job);
+    }
+    return `Deleted ${open.length} preview(s): ${open.map(j => `${j.business.name} (${j.id})`).join(", ")}. They won't be sent.`;
   }
   const p = parseApproval(text);
   if (!p) return null;
@@ -249,6 +288,8 @@ async function buildZip(job) {
   const Site = require("./revamp-site");
   const archiver = require("archiver");
   const made = Site.createSite({ ...job.business, template: job.template || Config.cfg().template });
+  await require("./revamp-assets").personalize(made.siteDir, job.business);
+  require("./revamp-brain").applyEdits(made.siteDir, job.edits);
   const outDir = path.join(__dirname, "data", "revamp", "deliveries");
   fs.mkdirSync(outDir, { recursive: true });
   const zipPath = path.join(outDir, `${job.id}.zip`);
@@ -300,7 +341,7 @@ async function deliverSite({ businessName, force = false }) {
   return { job, tier: job.payment.tier, emailedTo: job.business.email };
 }
 
-module.exports = {
+module.exports = { tearDownPreview,
   setFetch, dispatch, dispatchBuild, dispatchSend,
   parseApproval, approve, approveJobs, processOwnerApproval, statusSummary, awaiting,
   createPaymentLink, deliverSite, transferInstructions, tierPrice,
