@@ -1,0 +1,44 @@
+{
+  "omnisend.com": {
+    "signupUrl": "https://www.omnisend.com/blog/ai-tools-for-dropshipping/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "omnisend.com",
+    "at": "2026-10-18T17:05:39.813Z"
+  },
+  "ai-tools-hq.com": {
+    "signupUrl": "https://www.ai-tools-hq.com/blog/best-ai-tools-for-dropshipping-2026/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "ai-tools-hq.com",
+    "at": "2026-10-18T17:05:40.048Z"
+  },
+  "genstore.ai": {
+    "signupUrl": "https://www.genstore.ai/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "genstore.ai",
+    "at": "2026-10-20T18:19:20.748Z"
+  },
+  "eventio.ai": {
+    "signupUrl": "https://www.eventio.ai/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "eventio.ai",
+    "at": "2026-10-20T18:19:20.828Z"
+  },
+  "upwork.com": {
+    "signupUrl": "https://upwork.com/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "upwork.com",
+    "at": "2026-10-21T18:24:59.503Z"
+  },
+  "prospectr.app": {
+    "signupUrl": "https://prospectr.app/",
+    "status": "failed",
+    "note": "couldn't get an inbox: Inbox limit exceeded",
+    "host": "prospectr.app",
+    "at": "2026-10-21T18:24:59.879Z"
+  }
+}

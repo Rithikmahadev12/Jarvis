@@ -1,6 +1,96 @@
 {
   "products": [
     {
+      "id": "prod_1795905794176_jzjv77",
+      "name": "Photoshop Power Moves: The Ultimate One‑Page Shortcut & Workflow Cheat Sheet",
+      "description": "Instant digital download: Photoshop Power Moves: The Ultimate One‑Page Shortcut & Workflow Cheat Sheet",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795905794175-photoshop-power-moves-the-ultimate-one-page-shortc.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-28T22:43:14.176Z",
+      "sold": 0
+    },
+    {
+      "id": "prod_1795825516435_0su8mi",
+      "name": "Figma FlowMaster: The Ultimate Shortcut & Workflow Cheat Sheet",
+      "description": "Instant digital download: Figma FlowMaster: The Ultimate Shortcut & Workflow Cheat Sheet",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795825516435-figma-flowmaster-the-ultimate-shortcut-workflow-ch.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-28T00:25:16.435Z",
+      "sold": 0
+    },
+    {
+      "id": "prod_1795741132481_kd4qkl",
+      "name": "Figma FlowMaster: Ultimate Shortcut & Workflow Cheat Sheet",
+      "description": "Instant digital download: Figma FlowMaster: Ultimate Shortcut & Workflow Cheat Sheet",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795741132480-figma-flowmaster-ultimate-shortcut-workflow-cheat-.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-27T00:58:52.481Z",
+      "sold": 0
+    },
+    {
+      "id": "prod_1795654405727_028wqm",
+      "name": "Figma FlowMaster: One‑Page Keyboard Shortcut & Workflow Cheat Sheet",
+      "description": "Instant digital download: Figma FlowMaster: One‑Page Keyboard Shortcut & Workflow Cheat Sheet",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795654405727-figma-flowmaster-one-page-keyboard-shortcut-workfl.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-26T00:53:25.727Z",
+      "sold": 0
+    },
+    {
+      "id": "prod_1795569545464_m6zug8",
+      "name": "**Photoshop PowerPlay™ – 1‑Page Shortcut & Workflow Cheat Sheet**",
+      "description": "Instant digital download: **Photoshop PowerPlay™ – 1‑Page Shortcut & Workflow Cheat Sheet**",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795569545464--photoshop-powerplay-1-page-shortcut-workflow-chea.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-25T01:19:05.464Z",
+      "sold": 0
+    },
+    {
+      "id": "prod_1795489988750_9pci83",
+      "name": "Figma FlowMaster: Keyboard Shortcuts & Pro Workflow Cheat Sheet",
+      "description": "Instant digital download: Figma FlowMaster: Keyboard Shortcuts & Pro Workflow Cheat Sheet",
+      "priceUsd": 5,
+      "deliverable": {
+        "type": "file",
+        "path": "/home/runner/work/Jarvis/Jarvis/data/store/products/1795489988750-figma-flowmaster-keyboard-shortcuts-pro-workflow-c.md",
+        "contentType": "text/markdown"
+      },
+      "ownerKey": "owner",
+      "status": "published",
+      "createdAt": "2026-11-24T03:13:08.750Z",
+      "sold": 0
+    },
+    {
       "id": "prod_1787247370286_y266kd",
       "name": "Photoshop Power Shortcuts: The Ultimate One-Page Cheat Sheet",
       "description": "Instant digital download: Photoshop Power Shortcuts: The Ultimate One-Page Cheat Sheet",

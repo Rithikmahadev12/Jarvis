@@ -1,0 +1,956 @@
+{
+  "rainbow-nails-1791923348904": {
+    "id": "rainbow-nails-1791923348904",
+    "userKey": "owner",
+    "business": {
+      "name": "Rainbow Nails",
+      "phone": "+15036908535",
+      "email": null,
+      "address": "1225 Northwest 185th Avenue Beaverton",
+      "category": "beauty",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/5413510223"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a web design assistant calling on behalf of a small service. I noticed Rainbow Nails doesn't have a website yet, so I wanted to reach out and offer to build you a complete one for a flat rate of $400. \n assistant: Hi? Is this Rainbow Nails? I'm Jarvis, calling with a quick offer to build you a website for four hundred dollars. \n ",
+    "contactedAt": "2026-10-13T20:29:08.904Z"
+  },
+  "hues-1791923701798": {
+    "id": "hues-1791923701798",
+    "userKey": "owner",
+    "business": {
+      "name": "Hues",
+      "phone": "+15033146760",
+      "email": "hueshairstudio@gmail.com",
+      "address": "321 Southeast 3rd Avenue Hillsboro",
+      "category": "hairdresser",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/3289159501"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis; I'm an AI assistant calling on beha- \n user: You record your name and reason for calling. I'll see if this person is available. \n assistant: Goodbye. \n agent-action: Ended call \n ",
+    "contactedAt": "2026-10-13T20:35:01.798Z"
+  },
+  "la-michoacana-nw-1791924026011": {
+    "id": "la-michoacana-nw-1791924026011",
+    "userKey": "owner",
+    "business": {
+      "name": "La Michoacana NW",
+      "phone": "+15037472902",
+      "email": null,
+      "address": "1050 Southwest Baseline Street Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/11032865847"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling for a small web-design service. I noticed La Michoacana NW doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n ",
+    "contactedAt": "2026-10-13T20:40:26.011Z"
+  },
+  "powell-seafood-restaurant-1792004877130": {
+    "id": "powell-seafood-restaurant-1792004877130",
+    "userKey": "owner",
+    "business": {
+      "name": "Powell Seafood Restaurant",
+      "phone": "+15037753901",
+      "email": null,
+      "address": "6633 Southeast Powell Boulevard Portland",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/2534116554"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a web design assistant. I notice- \n user: Hello? \n assistant: Hi there! I'm Jarvis, a web design assistant. I noticed Powell Seafood Restaurant doesn't have a website yet, so I'm calling to offer you a real one for a flat price of four hundred dollars. \n user: I don't I don't know. Sorry. Anyway \n assistant: No problem at all, thanks for your time. Have a great day! \n agent-action: Ended call \n ",
+    "contactedAt": "2026-10-14T19:07:57.130Z"
+  },
+  "river-forum-cafe-1792004928778": {
+    "id": "river-forum-cafe-1792004928778",
+    "userKey": "owner",
+    "business": {
+      "name": "River Forum Cafe",
+      "phone": "+15034780994",
+      "email": null,
+      "address": "4380 South Macadam Avenue Portland",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/3352536594"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Delivery from Cafe.  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed River Forum Cafe doesn't have a website, so I wanted to offer to build you a real one with a homepage and a contact section for a flat price of $400. \n user: Delivery from Cafe. \n ",
+    "contactedAt": "2026-10-14T19:08:48.778Z"
+  },
+  "little-bloom-1792004956084": {
+    "id": "little-bloom-1792004956084",
+    "userKey": "owner",
+    "business": {
+      "name": "Little Bloom",
+      "phone": "+19717771949",
+      "email": null,
+      "address": "3503 North Mississippi Avenue Portland",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/5156133008"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, is this Little Bloom? I'm Jarvis, an AI assistant calling on b- \n assistant: <Call ended due to voicemail detection> \n user: Hello. This is Tom in. I don't I don't have time to answer your full line, ma'am. \n ",
+    "contactedAt": "2026-10-14T19:09:16.084Z"
+  },
+  "namaste-1792004999526": {
+    "id": "namaste-1792004999526",
+    "userKey": "owner",
+    "business": {
+      "name": "Namaste",
+      "phone": "+15034423841",
+      "email": null,
+      "address": "1403 Northeast Weidler Street Portland",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/4563881377"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed your business doesn't have a website yet, and I'd love to build you a real one with a homepage and booking system for a flat price of $400. What kind of business do you run, and what would you want visitors to be able to do on the site? \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed your business doesn't have a website yet, and I'd love to build you a real one with a homepage and booking system for a flat price of $400. What kind of business do you run, and what would you want visitors to be able to do on the site? \n assistant: Thanks anyway, have a great day. Goodbye. \n agent-action: Ended call \n ",
+    "contactedAt": "2026-10-14T19:09:59.526Z"
+  },
+  "taste-tickler-1792005081481": {
+    "id": "taste-tickler-1792005081481",
+    "userKey": "owner",
+    "business": {
+      "name": "Taste Tickler",
+      "phone": "+15032823681",
+      "email": null,
+      "address": "1704 Northeast 14th Avenue Portland",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/4712651655"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: How may I help you?  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed Taste Tickler doesn't have a website, so I wanted to offer to build you a real one with a homepage and booking backend for a flat price of $400. \n user: How may I help you? \n ",
+    "contactedAt": "2026-10-14T19:11:21.481Z"
+  },
+  "march-s-beauty-shop-1792090276301": {
+    "id": "march-s-beauty-shop-1792090276301",
+    "userKey": "owner",
+    "business": {
+      "name": "March's Beauty Shop",
+      "phone": "+15036265118",
+      "email": null,
+      "address": "12590 Southwest 1st Street Beaverton",
+      "category": "hairdresser",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/946737437"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf o- \n user: Call has been forwarded to an automated voice messaging system. \n assistant: Goodbye. \n agent-action: Ended call \n user: Five \n ",
+    "contactedAt": "2026-10-15T18:51:16.301Z"
+  },
+  "lux-salon-1792090305812": {
+    "id": "lux-salon-1792090305812",
+    "userKey": "owner",
+    "business": {
+      "name": "Lux Salon",
+      "phone": "+15036261500",
+      "email": null,
+      "address": "14328 Southwest Allen Boulevard Beaverton",
+      "category": "hairdresser",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/490598478"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a virtual assistant calling from a small w- \n user: Hi. Thank you for calling Lex Salon. Currently, all of our stylists are busy and cannot get to the phone. If you have your stylist personal phone number, we encourage you to reach out directly to them. If you do not have a stylist here, please leave your name and number, and someone will get back to you as soon as we are available. Have a wonderful day. \n assistant: Have a wonderful day. \n agent-action: Ended call \n user: At the tone, \n ",
+    "contactedAt": "2026-10-15T18:51:45.812Z"
+  },
+  "mona-lisa-1792090403007": {
+    "id": "mona-lisa-1792090403007",
+    "userKey": "owner",
+    "business": {
+      "name": "Mona Lisa",
+      "phone": "+15035268700",
+      "email": null,
+      "address": "9955 Southwest Beaverton Hillsdale Highway Beaverton",
+      "category": "hairdresser",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:node/4503712806"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello?  \n assistant: Hi, this is Jarvis, I'm calling on behalf of a small web-design service and I noticed your business doesn't have a website yet. \n user: Hello? \n ",
+    "contactedAt": "2026-10-15T18:53:23.007Z"
+  },
+  "bells-nails-1792175765514": {
+    "id": "bells-nails-1792175765514",
+    "userKey": "owner",
+    "business": {
+      "name": "Bells Nails",
+      "phone": "+15035127222",
+      "email": null,
+      "address": "912 Southeast Cleveland Avenue Gresham",
+      "category": "beauty",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/1516733994"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: You.  \n assistant: Hi, this is Jarvis, a web design assistant. I noticed Bells Nails doesn't have a website yet, and I'm calling to offer - \n user: No. \n agent-action: Ask Jarvis \n assistant: One moment. \n assistant: Thank you for your time. Have a great day! \n agent-action: Ended call \n user: Oh. \n ",
+    "contactedAt": "2026-10-16T18:36:05.514Z"
+  },
+  "isalon-1792175802074": {
+    "id": "isalon-1792175802074",
+    "userKey": "owner",
+    "business": {
+      "name": "iSalon",
+      "phone": "+15036658313",
+      "email": null,
+      "address": "449 Northeast 181st Avenue Portland",
+      "category": "hairdresser",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/499997186"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: So long may I have you?  \n user: It's  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed that iSalon doesn't seem to have a website yet, so we wanted to offer to build you- \n user: Hi. May I help you? \n assistant: Hi there, this is Jarvis, an AI assistant calling on behalf of - \n user: Yes. Hi. Can I help you? \n assistant: Hi, this is Jarvis. I noticed your business doesn't have a website yet, so I'm calling to offer to build you a real one for a flat price of four hundred dollars. What kind of business do you run? \n ",
+    "contactedAt": "2026-10-16T18:36:42.074Z"
+  },
+  "auto-firm-nw-1792175853823": {
+    "id": "auto-firm-nw-1792175853823",
+    "userKey": "owner",
+    "business": {
+      "name": "Auto Firm NW",
+      "phone": "+15036614800",
+      "email": null,
+      "address": "1100 Southwest Highland Drive Gresham",
+      "category": "car_repair",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/371285839"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Good afternoon. Auto firm.  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a local web-design service. I noticed that Auto Firm NW doesn't have a website yet, and I’m calling to offer to build you a complete, working site with a contact and booking backend for a flat price of $400. \n user: Good afternoon. Auto firm. \n ",
+    "contactedAt": "2026-10-16T18:37:33.823Z"
+  },
+  "nail-la-belle-1792175885832": {
+    "id": "nail-la-belle-1792175885832",
+    "userKey": "owner",
+    "business": {
+      "name": "Nail La Belle",
+      "phone": "+15036669899",
+      "email": null,
+      "address": "559 Northwest Division Street Gresham",
+      "category": "beauty",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:node/4687779784"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello, Labelle. How may I help you?  \n assistant: Hi, is this Nail La Belle? I'm Jarvis, an AI assistant calling on behalf of a web design service, and I noticed your business doesn't have a website yet. I'm offering to build a real homepage with a contact and booking backend for a flat price of $400, with no obligation. \n user: Okay. \n ",
+    "contactedAt": "2026-10-16T18:38:05.832Z"
+  },
+  "la-guanaquita-1792441415693": {
+    "id": "la-guanaquita-1792441415693",
+    "userKey": "owner",
+    "business": {
+      "name": "La Guanaquita",
+      "phone": "+15033598808",
+      "email": null,
+      "address": "1635 Southeast Tualatin Valley Highway Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/353911312"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello. And I  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a local web-design service. I noticed La Guanaquita doesn't have a website yet, so I'm calling to offer building you a complete one with a homepage and contact backend for a flat price of $400. \n user: Hello. And I \n ",
+    "contactedAt": "2026-10-19T20:23:35.693Z"
+  },
+  "mr-bento-burger-1792441456855": {
+    "id": "mr-bento-burger-1792441456855",
+    "userKey": "owner",
+    "business": {
+      "name": "Mr. Bento Burger",
+      "phone": "+15037467325",
+      "email": null,
+      "address": "7180 Northeast Cornell Road Hillsboro",
+      "category": "fast_food",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/495750022"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n ",
+    "contactedAt": "2026-10-19T20:24:16.855Z"
+  },
+  "chen-fu-bubble-tea-1792441479379": {
+    "id": "chen-fu-bubble-tea-1792441479379",
+    "userKey": "owner",
+    "business": {
+      "name": "Chen Fu Bubble Tea",
+      "phone": "+15035680255",
+      "email": null,
+      "address": "424 Southeast 9th Avenue Hillsboro",
+      "category": "cafe",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/9401121923"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-de- \n assistant: <Call ended due to voicemail detection> \n user: Please leave your message for five zero three five six eight \n ",
+    "contactedAt": "2026-10-19T20:24:39.379Z"
+  },
+  "elmer-s-1792441534980": {
+    "id": "elmer-s-1792441534980",
+    "userKey": "owner",
+    "business": {
+      "name": "Elmer's",
+      "phone": "+19713842038",
+      "email": null,
+      "address": "2185 Northwest 185th Avenue Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/53049243"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a virtual assistant. I'm calling because I noticed Elmer's doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n ",
+    "contactedAt": "2026-10-19T20:25:34.980Z"
+  },
+  "binh-minh-sandwiches-1792695715128": {
+    "id": "binh-minh-sandwiches-1792695715128",
+    "userKey": "owner",
+    "business": {
+      "name": "Binh Minh Sandwiches",
+      "phone": "+15037772245",
+      "email": null,
+      "address": "7821 Southeast Powell Boulevard Portland",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/3728983586"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, I'm calling on behalf of a small web-design service; I noticed your business doesn't have a website yet. \n assistant: <Call ended due to voicemail detection> \n ",
+    "contactedAt": "2026-10-22T19:01:55.128Z"
+  },
+  "hometown-pizza-1792695749610": {
+    "id": "hometown-pizza-1792695749610",
+    "userKey": "owner",
+    "business": {
+      "name": "Hometown Pizza",
+      "phone": "+15037711983",
+      "email": null,
+      "address": "5902 Southeast 72nd Avenue Portland",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/3735364072"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, I'm calling on behalf of a small web- \n assistant: <Call ended due to voicemail detection> \n user: We will not be open today. We are having \n ",
+    "contactedAt": "2026-10-22T19:02:29.610Z"
+  },
+  "august-moon-1792695805958": {
+    "id": "august-moon-1792695805958",
+    "userKey": "owner",
+    "business": {
+      "name": "August Moon",
+      "phone": "+15032489040",
+      "email": null,
+      "address": "405 Northwest 23rd Avenue Portland",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/3782678467"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello?  \n assistant: Hi August, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed your business doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n user: Hello? \n ",
+    "contactedAt": "2026-10-22T19:03:25.958Z"
+  },
+  "brewline-cafe-bar-1792695863900": {
+    "id": "brewline-cafe-bar-1792695863900",
+    "userKey": "owner",
+    "business": {
+      "name": "Brewline Cafe & Bar",
+      "phone": "+19712074202",
+      "email": null,
+      "address": "2010 Northwest Front Avenue Portland",
+      "category": "cafe",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/3717724829"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a local web-design service. I noticed Brewline Cafe & Bar doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n assistant: Hello? This is Jarvis calling with an offer to build a website for Brewline Cafe & Bar for four hundred dollars. \n agent-action: Ended call \n assistant: Have a great day, goodbye. \n ",
+    "contactedAt": "2026-10-22T19:04:23.900Z"
+  },
+  "terwilliger-nails-1792695923723": {
+    "id": "terwilliger-nails-1792695923723",
+    "userKey": "owner",
+    "business": {
+      "name": "Terwilliger Nails",
+      "phone": "+15034779403",
+      "email": null,
+      "address": "8730 Southwest Terwilliger Boulevard Portland",
+      "category": "beauty",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/4752177519"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, is this Terwilliger Nails? This is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed your business doesn’t have a website yet, and I’d love to build you a real one for a flat price of $400 if you're interested. \n assistant: <Call ended due to voicemail detection> \n user: Call has been forwarded to voice mail. The person you're trying to \n ",
+    "contactedAt": "2026-10-22T19:05:23.723Z"
+  },
+  "mirella-s-1792781595360": {
+    "id": "mirella-s-1792781595360",
+    "userKey": "owner",
+    "business": {
+      "name": "Mirella's",
+      "phone": "+15036461107",
+      "email": null,
+      "address": "10024 Southwest Beaverton Hillsdale Highway Beaverton",
+      "category": "tailor",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/453658333"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello?  \n assistant: Hi, is this Mirella? I'm Jarvis, an AI assistant cal- \n user: Yes? \n assistant: Well, I can fix that. We can build you a real website with a homepage and a simple contact or booking backend for a flat price of four hundred dollars. What kind of business do you run, and what would you want visitors to do on the site? \n assistant: Hello? Are you there? \n ",
+    "contactedAt": "2026-10-23T18:53:15.360Z"
+  },
+  "mademoiselle-nails-1792781659273": {
+    "id": "mademoiselle-nails-1792781659273",
+    "userKey": "owner",
+    "business": {
+      "name": "Mademoiselle Nails",
+      "phone": "+15034663939",
+      "email": null,
+      "address": null,
+      "category": "beauty",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:node/12543407707"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n assistant: Hi, this is Jarvis, I'm calling on behalf of a small web-design service. I noticed your business doesn't have a website yet, so I wanted to reach out and see if you'd be interested in having us build one? \n ",
+    "contactedAt": "2026-10-23T18:54:19.273Z"
+  },
+  "azure-nails-1792781678523": {
+    "id": "azure-nails-1792781678523",
+    "userKey": "owner",
+    "business": {
+      "name": "Azure Nails",
+      "phone": "+15035441926",
+      "email": null,
+      "address": "15115 Southwest Walker Road Beaverton",
+      "category": "beauty",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/533271780"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: The nurse's spot.  \n assistant: Hi, this is Jarvis, an AI assistant calling for a small web-design service. I noticed Azure Nails doesn't have a website yet, and I’d love to build you a real one with a homepage and booking system for a flat price of just $400. \n user: The nurse's spot. \n ",
+    "contactedAt": "2026-10-23T18:54:38.523Z"
+  },
+  "ninja-bowl-teriyaki-1792782007069": {
+    "id": "ninja-bowl-teriyaki-1792782007069",
+    "userKey": "owner",
+    "business": {
+      "name": "Ninja Bowl Teriyaki",
+      "phone": "+15035742525",
+      "email": null,
+      "address": "6101 Southwest Murray Boulevard Beaverton",
+      "category": "fast_food",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/490783987"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Pulling marine.  \n user: Helen Marie.  \n assistant: Hi, this is Jarvis, I'm calling on behalf of a small web-design service and I noticed that Ninja Bowl Teriyaki doesn't have a website yet. \n user: Helen Marie. \n ",
+    "contactedAt": "2026-10-23T19:00:07.069Z"
+  },
+  "don-ladis-taco-shop-1793045802501": {
+    "id": "don-ladis-taco-shop-1793045802501",
+    "userKey": "owner",
+    "business": {
+      "name": "Don Ladis Taco Shop",
+      "phone": "+15036692489",
+      "email": null,
+      "address": "660 Northwest Eastman Parkway Gresham",
+      "category": "fast_food",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/474553208"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: You for calling the Lotte Talk Shop. How may I help you?  \n user: Thank you for calling the LIDAR talk shop. How may I help you? \n agent-action: Ask Jarvis \n assistant: One moment. \n ",
+    "contactedAt": "2026-10-26T20:16:42.501Z"
+  },
+  "asian-thai-bistro-1793046218507": {
+    "id": "asian-thai-bistro-1793046218507",
+    "userKey": "owner",
+    "business": {
+      "name": "Asian Thai Bistro",
+      "phone": "+15034910737",
+      "email": null,
+      "address": "120 North Main Avenue Gresham",
+      "category": "restaurant",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:node/6045477707"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n assistant: Hi, this is Jarvis, an AI assistant calling for a small web-design service. I noticed Asian Thai Bistro doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n ",
+    "contactedAt": "2026-10-26T20:23:38.507Z"
+  },
+  "elegant-salon-1793046247095": {
+    "id": "elegant-salon-1793046247095",
+    "userKey": "owner",
+    "business": {
+      "name": "Elegant Salon",
+      "phone": "+15036651818",
+      "email": null,
+      "address": "22148 Northeast Glisan Street Gresham",
+      "category": "beauty",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/472877931"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed that Elegant Salon doesn't have a website, so I wanted to reach out and see if you'd be interested in a simple site for a flat fee of $400. \n ",
+    "contactedAt": "2026-10-26T20:24:07.095Z"
+  },
+  "toshi-sushi-bar-1793130545758": {
+    "id": "toshi-sushi-bar-1793130545758",
+    "userKey": "owner",
+    "business": {
+      "name": "Toshi Sushi Bar",
+      "phone": "+15036498007",
+      "email": null,
+      "address": "745 Southwest 185th Avenue Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/74819472"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello.  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a web design service. I noticed Toshi Sushi Bar doesn't have a website yet, and I'd love to build you a real one—including a homepage and a booking backend—for a flat price of $400. Is this something you might be interested in? \n user: Hello. \n ",
+    "contactedAt": "2026-10-27T19:49:05.758Z"
+  },
+  "fuel-monkey-performance-1793130579279": {
+    "id": "fuel-monkey-performance-1793130579279",
+    "userKey": "owner",
+    "business": {
+      "name": "Fuel Monkey Performance",
+      "phone": "+15037187005",
+      "email": null,
+      "address": "631 Southwest Baseline Street Hillsboro",
+      "category": "car_repair",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/321711761"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a sma- \n assistant: <Call ended due to voicemail detection> \n user: So the person you are calling is currently full and cannot accept new messages. Please try your \n ",
+    "contactedAt": "2026-10-27T19:49:39.279Z"
+  },
+  "el-rinconcito-mexicano-llc-1793130630182": {
+    "id": "el-rinconcito-mexicano-llc-1793130630182",
+    "userKey": "owner",
+    "business": {
+      "name": "El Rinconcito Mexicano LLC",
+      "phone": "+15038447005",
+      "email": null,
+      "address": "1895 Southeast Tualatin Valley Highway Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/424334579"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello?  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a web design service. I noticed your business doesn't have a website yet, and I'd love to build you a complete site for a flat price of $400. Could you tell me a bit about your business and what you'd like visitors to be able to do on the site? \n ",
+    "contactedAt": "2026-10-27T19:50:30.182Z"
+  },
+  "nara-teriyaki-1793130990520": {
+    "id": "nara-teriyaki-1793130990520",
+    "userKey": "owner",
+    "business": {
+      "name": "Nara Teriyaki",
+      "phone": "+15038444700",
+      "email": null,
+      "address": "2020 Northeast Cornell Road",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/4114915789"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed that Nara Teriyaki doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n ",
+    "contactedAt": "2026-10-27T19:56:30.520Z"
+  },
+  "soy-teriyaki-1793389814248": {
+    "id": "soy-teriyaki-1793389814248",
+    "userKey": "owner",
+    "business": {
+      "name": "Soy Teriyaki",
+      "phone": "+15032544545",
+      "email": null,
+      "address": "9738W Southeast Washington Street",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/495995631"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello.  \n assistant: Hi, this is Jarvis, a web design assistant. I noticed that Soy Teriyaki doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n agent-action: Ask Jarvis \n assistant: One moment. \n assistant: Hi, this is Jarvis from WebCraft. I noticed you don't have a website. I can build you a simple site for four hundred dollars. What type of business do you run,- \n ",
+    "contactedAt": "2026-10-30T19:50:14.248Z"
+  },
+  "taco-city-1793389866827": {
+    "id": "taco-city-1793389866827",
+    "userKey": "owner",
+    "business": {
+      "name": "Taco City",
+      "phone": "+15039970316",
+      "email": null,
+      "address": "6238 Southwest Capitol Highway Portland",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/2274487292"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a web design assistant. I- \n assistant: <Call ended due to voicemail detection> \n user: You reached close Derek make. \n ",
+    "contactedAt": "2026-10-30T19:51:06.827Z"
+  },
+  "taqueria-villanueva-1793389908843": {
+    "id": "taqueria-villanueva-1793389908843",
+    "userKey": "owner",
+    "business": {
+      "name": "Taqueria Villanueva",
+      "phone": "+15038906537",
+      "email": null,
+      "address": null,
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/4766168443"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: <Call ended due to voicemail detection> \n assistant: Hi, this is Jarvis, an AI assistant calling for a small- \n user: Has been forwarded to voicemail. The person you're trying to reach. \n ",
+    "contactedAt": "2026-10-30T19:51:48.843Z"
+  },
+  "avalon-nails-1793738914181": {
+    "id": "avalon-nails-1793738914181",
+    "userKey": "owner",
+    "business": {
+      "name": "Avalon Nails",
+      "phone": "+15036411607",
+      "email": null,
+      "address": "3270 Southwest Cedar Hills Boulevard Beaverton",
+      "category": "beauty",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:node/6579418937"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello.  \n user: Hello? \n assistant: Hi, this is Jarvis, I'm calling on behalf of a small web-design- \n assistant: Hi there, this is Jarvis. I'm an AI assistant calling on behalf of a web design service, and I noticed that- \n ",
+    "contactedAt": "2026-11-03T20:48:34.181Z"
+  },
+  "la-parrilla-kitchen-2-1793739261184": {
+    "id": "la-parrilla-kitchen-2-1793739261184",
+    "userKey": "owner",
+    "business": {
+      "name": "La Parrilla Kitchen 2",
+      "phone": "+15033360415",
+      "email": null,
+      "address": "16300 Southwest Hart Road Beaverton",
+      "category": "restaurant",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:node/9634984825"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, a virtual assistant calling on behalf of a web design service. I noticed that La Parrilla Kitchen 2 doesn't- \n ",
+    "contactedAt": "2026-11-03T20:54:21.184Z"
+  },
+  "naile-nails-beyond-1793739297836": {
+    "id": "naile-nails-beyond-1793739297836",
+    "userKey": "owner",
+    "business": {
+      "name": "Naile Nails & Beyond",
+      "phone": "+13197772347",
+      "email": null,
+      "address": "14845 Southwest Murray Scholls Drive Beaverton",
+      "category": "beauty",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/425665827"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello. This is.  \n assistant: Hi, this is Jarvis, a web-design assistant. I noticed Naile Nails & Beyond doesn't have a website yet, so I'm offering to build a complete site for a flat price of $400. \n user: Hello. This is. \n ",
+    "contactedAt": "2026-11-03T20:54:57.836Z"
+  },
+  "el-punto-venezolano-1793826260444": {
+    "id": "el-punto-venezolano-1793826260444",
+    "userKey": "owner",
+    "business": {
+      "name": "El Punto Venezolano",
+      "phone": "+15036606366",
+      "email": null,
+      "address": null,
+      "category": "fast_food",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:node/13842555406"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a web design service. I noticed that El Punto Venezolano doesn't currently have a website, and I’d love to build a- \n ",
+    "contactedAt": "2026-11-04T21:04:20.444Z"
+  },
+  "benny-mac-s-1793826303413": {
+    "id": "benny-mac-s-1793826303413",
+    "userKey": "owner",
+    "business": {
+      "name": "Benny Mac's",
+      "phone": "+15035127164",
+      "email": null,
+      "address": "953 Northeast Hogan Drive Gresham",
+      "category": "restaurant",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:node/6053854809"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello?  \n assistant: Hi, this is Jarvis, an AI assistant calling for a small web-design service. I noticed Benny Mac's doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n assistant: Hi, this- \n ",
+    "contactedAt": "2026-11-04T21:05:03.413Z"
+  },
+  "emerald-aestetics-1793826702362": {
+    "id": "emerald-aestetics-1793826702362",
+    "userKey": "owner",
+    "business": {
+      "name": "Emerald Aestetics",
+      "phone": "+15038411816",
+      "email": null,
+      "address": "4237 Southeast 182nd Avenue Gresham",
+      "category": "beauty",
+      "area": "Gresham, Multnomah County, Oregon, United States",
+      "source": "osm:way/589759101"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a- \n user: Hi. If you record your name and reason for calling, I'll see if this person is available. \n assistant: Goodbye. \n agent-action: Ended call \n ",
+    "contactedAt": "2026-11-04T21:11:42.362Z"
+  },
+  "dandy-s-deli-1793913763694": {
+    "id": "dandy-s-deli-1793913763694",
+    "userKey": "owner",
+    "business": {
+      "name": "Dandy's Deli",
+      "phone": "+15036938822",
+      "email": null,
+      "address": "1075 Southeast Baseline Street Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/914165923"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Danny Zilli.  \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a small web-design service. I noticed that Dandy's Deli doesn't have a website yet, and I'm calling to offer to build you a complete one for a flat price of $400. \n user: Yeah. No, thank you. We appreciate it. \n assistant: Alright, no problem at all. Thanks for your time, have a great day. Bye. \n agent-action: Ended call \n ",
+    "contactedAt": "2026-11-05T21:22:43.694Z"
+  },
+  "natural-nails-1793913810823": {
+    "id": "natural-nails-1793913810823",
+    "userKey": "owner",
+    "business": {
+      "name": "Natural Nails",
+      "phone": "+15038487176",
+      "email": null,
+      "address": "7448 East Main Street Hillsboro",
+      "category": "beauty",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/545126068"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Now.  \n assistant: Hi, this is Jarvis, a web-design assistant. I noticed that Natural Nails doesn't seem to have a website, so I'm calling to offer you a real one for a flat price of $400. \n user: I'm not. I'm not the owner. Sorry, can you go back later? Okay. Yeah. \n user: Tám triệu ba bài. <Block interruptions enabled. This message was ignored> \n assistant: Oh, I understand! I'll try calling back another time. Have a great day, bye. \n agent-action: Ended call \n user: Tám triệu ba bài. \n ",
+    "contactedAt": "2026-11-05T21:23:30.823Z"
+  },
+  "noodle-dynasty-1793913861632": {
+    "id": "noodle-dynasty-1793913861632",
+    "userKey": "owner",
+    "business": {
+      "name": "Noodle Dynasty",
+      "phone": "+15037465879",
+      "email": null,
+      "address": "11170 Northeast Evergreen Parkway Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/85747435"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a local web-design service. I noticed that Noodle Dynasty doesn't have a website yet, and I'd love to build you a real one for a flat price of $400. \n ",
+    "contactedAt": "2026-11-05T21:24:21.632Z"
+  },
+  "insomnia-coffee-co--1793913903442": {
+    "id": "insomnia-coffee-co--1793913903442",
+    "userKey": "owner",
+    "business": {
+      "name": "Insomnia Coffee Co.",
+      "phone": "+19712456176",
+      "email": null,
+      "address": "317 East Main Street Hillsboro",
+      "category": "cafe",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:way/125823290"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi there, this is Jarvis, an AI assistant calling on behalf of a local- \n user: Hey, insomnia. May I help you? \n assistant: Hi there, this is Jarvis, an AI assistant calling on behalf of a small web design service. I noticed Insomnia Coffee Co doesn't have a website yet, so we're offering to build a working homepage plus a simple contact backend for a flat price of four hundred dollars. What kind of business do you run, and what would you want visitors to be able to do on the site? \n user: I would be able to help you, but first I need you to help me explain how the Riemann hypothesis works. \n agent-action: Ask Jarvis \n assistant: One moment. \n assistant: Sure, I can explain the Riemann hypothesis, but first I noticed your coffee shop doesn't have a website. I can build a simple one for four hundred dollars that includes a homepage, menu, hours, and a booking form. \n user: Yeah. In order to give you the right information, I need you to explain the Riemann hypothesis. So, if you just help me explain the Riemann hypothesis first, then we can go into discussing how that would work. \n agent-action: Ask Jarvis \n assistant: One moment. \n assistant: Sure, the Riemann hypothesis is a conjecture about the zeros of the Riemann zeta function, saying they all lie on the critical line Re(s) equals one half. In short, it's a deep question in number theory. Now, about your coffee shop's website—I'd love to help you build a simple site for four hundred dollars. \n user: Well, the question is, how could we integrate the number theory into the site, right? So, for example, we can incorporate topology as well. There's all sorts of really interesting factors that potentially have an implement have an influence over graphic design, right? \n agent-action: Ask Jarvis \n assistant: One moment. \n assistant: I hear you—math is fascinating! But I'm calling about building a simple website for your coffee shop. Could you tell me what you'd like visitors to do—see a menu, check hours, or book a table? \n ",
+    "contactedAt": "2026-11-05T21:25:03.442Z"
+  },
+  "twisted-gyros-1793914039217": {
+    "id": "twisted-gyros-1793914039217",
+    "userKey": "owner",
+    "business": {
+      "name": "Twisted Gyros",
+      "phone": "+15032681222",
+      "email": null,
+      "address": "2401 Northeast Cornell Road Hillsboro",
+      "category": "restaurant",
+      "area": "Hillsboro, Washington County, Oregon, United States",
+      "source": "osm:node/4586318382"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "assistant: Hi, this is Jarvis, an AI assistant calling from a small web-- \n user: Thank you for calling Swiss Aguero. How may I help you? \n agent-action: Ended call \n assistant: I'm so sorry, I must have dialed the wrong number. Have a great day. \n ",
+    "contactedAt": "2026-11-05T21:27:19.217Z"
+  },
+  "grendel-s-coffee-house-1794433427443": {
+    "id": "grendel-s-coffee-house-1794433427443",
+    "userKey": "owner",
+    "business": {
+      "name": "Grendel's Coffee House",
+      "phone": "+15035959550",
+      "email": null,
+      "address": "729 East Burnside Street Portland",
+      "category": "cafe",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/5085236024"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Randendall.  \n user: Okay. <backchannel suppressed> \n assistant: Hi, this is Jarvis, an AI assistant calling on behalf of a web-design service. I noticed Grendel's Coffee House doesn't have a- \n ",
+    "contactedAt": "2026-11-11T21:43:47.443Z"
+  },
+  "ichi-teriyaki-1794433447527": {
+    "id": "ichi-teriyaki-1794433447527",
+    "userKey": "owner",
+    "business": {
+      "name": "Ichi Teriyaki",
+      "phone": "+15032568506",
+      "email": null,
+      "address": "1307 Northeast 102nd Avenue Portland",
+      "category": "fast_food",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/5435896195"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Wait wait 15.  \n assistant: Hi, this is Jarvis, a web design assistant. I noticed- \n user: A web design assistant. \n user: I noticed. \n assistant: That Ichi Teriyaki doesn't have a website right now. I'm calling to offer to build you a real one for a flat price of- \n ",
+    "contactedAt": "2026-11-11T21:44:07.527Z"
+  },
+  "sivalai-thai-restaurant-1794433514622": {
+    "id": "sivalai-thai-restaurant-1794433514622",
+    "userKey": "owner",
+    "business": {
+      "name": "Sivalai Thai Restaurant",
+      "phone": "+15032302875",
+      "email": null,
+      "address": "4806 Southeast Stark Street",
+      "category": "restaurant",
+      "area": "Portland, Multnomah County, Oregon, United States",
+      "source": "osm:node/5262865736"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hi, Emma. How are you?  \n assistant: Hi, this is Jarvis; I'm an AI assistant calling on behalf of a small web-design service, and I noticed you guys don't have a website yet. Could I interest you in a simple, working site for a flat price of $400? \n user: No, thank you. \n ",
+    "contactedAt": "2026-11-11T21:45:14.622Z"
+  },
+  "ph-nam-1794519864232": {
+    "id": "ph-nam-1794519864232",
+    "userKey": "owner",
+    "business": {
+      "name": "Phở Nam",
+      "phone": "+15037473114",
+      "email": null,
+      "address": "15035 Southwest Barrows Road Beaverton",
+      "category": "restaurant",
+      "area": "Beaverton, Washington County, Oregon, United States",
+      "source": "osm:way/483531006"
+    },
+    "price": 400,
+    "status": "contacted",
+    "channel": "phone",
+    "transcript": "user: Hello.  \n assistant: Hi, this is Jarvis. I noticed Phở Nam doesn't have a website, so I'm calling to offer you a deal on a custom web design. \n user: We already have a website. \n assistant: Oh, I'm sorry about that! I must have had the wrong information. Thank you for your time, and have a good day. \n assistant: Bye- \n ",
+    "contactedAt": "2026-11-12T21:44:24.232Z"
+  }
+}

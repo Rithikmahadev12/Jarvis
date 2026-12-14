@@ -1,0 +1,84 @@
+{
+  "entries": [
+    {
+      "key": "content created for sell digital products",
+      "question": "Content created for: Sell Digital Products",
+      "answer": "Platform: Amazon, Etsy, Payhip, Website, Social Media. Title: Sell Digital Products: A Profitable E-commerce Opportunity",
+      "source": "earn-exec",
+      "ts": "2026-11-26T20:37:53.786Z",
+      "hits": 0
+    },
+    {
+      "key": "execution outcome sell digital products",
+      "question": "Execution outcome: Sell Digital Products",
+      "answer": "Type=list_product ok=true ",
+      "source": "earn-exec",
+      "ts": "2026-11-28T20:35:47.588Z",
+      "hits": 0
+    },
+    {
+      "key": "outreach draft freelanceleadgen for real businesses",
+      "question": "Outreach draft: Freelance/Lead-Gen for Real Businesses",
+      "answer": "Platform: email. To: Business Owners, Marketers, Entrepreneurs",
+      "source": "earn-exec",
+      "ts": "2026-11-23T07:26:06.139Z",
+      "hits": 0
+    },
+    {
+      "key": "execution outcome freelanceleadgen for real businesses",
+      "question": "Execution outcome: Freelance/Lead-Gen for Real Businesses",
+      "answer": "Type=browse_and_submit ok=false Couldn't install Chromium in the sandbox: ",
+      "source": "earn-exec",
+      "ts": "2026-11-28T20:35:15.361Z",
+      "hits": 0
+    },
+    {
+      "key": "bounty details open bounties",
+      "question": "Bounty details: Open Bounties",
+      "answer": "{\"title\":\"Three Earnings Plays Decoded\",\"reward\":\"$5,000\",\"deadline\":\"7/15/2023\",\"requirements\":\"Provide three institutional block trades flagged ahead of major earnings catalysts, including the symbol, direction, target, and time frame.\",\"submissionUrl\":\"https://www.example.com/submit\",\"canSubmitNow\":true,\"blockers\":\"\"}",
+      "source": "earn-exec",
+      "ts": "2026-11-23T07:27:08.977Z",
+      "hits": 0
+    },
+    {
+      "key": "execution outcome open bounties",
+      "question": "Execution outcome: Open Bounties",
+      "answer": "Type=claim_bounty ok=true ",
+      "source": "earn-exec",
+      "ts": "2026-11-23T07:27:09.386Z",
+      "hits": 0
+    },
+    {
+      "key": "what have i learned from my past earn cycles",
+      "question": "What have I learned from my past earn cycles?",
+      "answer": "Latest ideas: Freelance/Lead-Gen for Real Businesses (est $1000/mo, medium); Crypto and AI Bounties (est $500/mo, medium); Sell Digital Products (est $200/mo, low).",
+      "source": "earn-cycle",
+      "ts": "2026-11-28T20:35:47.684Z",
+      "hits": 244
+    },
+    {
+      "key": "execution outcome crypto and ai bounties",
+      "question": "Execution outcome: Crypto and AI Bounties",
+      "answer": "Type=browse_and_submit ok=false Couldn't install Chromium in the sandbox: ",
+      "source": "earn-exec",
+      "ts": "2026-11-28T20:35:15.485Z",
+      "hits": 0
+    },
+    {
+      "key": "how do i start freelanceleadgen for real businesses",
+      "question": "How do I start: Freelance/Lead-Gen for Real Businesses?",
+      "answer": "Opened r/passive_income. Found: A page with a form to provide contact information and request a consultation.. Next: Contact the business directly to inquire about their needs and services.",
+      "source": "earn-exec",
+      "ts": "2026-11-26T20:37:56.145Z",
+      "hits": 0
+    },
+    {
+      "key": "listing plan sell digital products",
+      "question": "Listing plan: Sell Digital Products",
+      "answer": "Platform: Payhip. Steps: FirstStep: Choose a platform and start selling digital products.; Page I landed on: payhip.com",
+      "source": "earn-exec",
+      "ts": "2026-11-28T20:35:47.432Z",
+      "hits": 0
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+PySide6>=6.5
+sounddevice>=0.4.6
+soundfile>=0.12
+numpy>=1.23
+requests>=2.28
+opencv-python-headless>=4.8
+mss>=9.0
+
+[:sys_platform == "win32"]
+dxcam>=0.0.5

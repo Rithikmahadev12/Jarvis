@@ -1,5 +1,5 @@
 {
-  "lastCheckedCallId": "cmswrax9l104juh6lsjq8jtgh",
+  "lastCheckedCallId": "cmwlauzp84j9n121j7o91f3ug",
   "entries": [
     {
       "callId": "cmswr5xx01017uh6lb8c0iwi6",
@@ -39,6 +39,16 @@
       "matchedUser": "Jay",
       "wasRouted": true,
       "summary": "Caller requested a song and the current time.",
+      "_groqConfigured": true
+    },
+    {
+      "callId": "cmwlauzp84j9n121j7o91f3ug",
+      "fromNumber": "+12132427719",
+      "at": "2026-11-17T23:04:36.669000Z",
+      "statedName": null,
+      "matchedUser": null,
+      "wasRouted": false,
+      "summary": "No call transcript provided.",
       "_groqConfigured": true
     }
   ]

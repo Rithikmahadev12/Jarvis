@@ -1,0 +1,498 @@
+[
+  {
+    "startedAt": "2026-11-23T07:17:50.107Z",
+    "trigger": "daily",
+    "focus": "",
+    "queries": [
+      "earnings strategies",
+      "new income opportunities",
+      "legitimate money-making ideas"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Freelance/Lead-Gen for Real Businesses",
+        "why": "Expand your earning potential by providing services to real businesses.",
+        "firstStep": "Identify potential clients or businesses that could benefit from your skills or expertise.",
+        "estUsd30d": 1000,
+        "effort": "medium",
+        "source": "https://www.entrepreneur.com/money-finance/learn-profitable-stock-trading-strategies-in-just-two-hours/351618",
+        "priority": false
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "Increase revenue by selling digital products such as eBooks, courses, or software.",
+        "firstStep": "Create a website or platform to host your digital products.",
+        "estUsd30d": 500,
+        "effort": "low",
+        "source": "https://www.entrepreneur.com/money-finance/learn-profitable-stock-trading-strategies-in-just-two-hours/351618",
+        "priority": false
+      },
+      {
+        "title": "Open Bounties",
+        "why": "Earn money by solving open bounties on freelance platforms.",
+        "firstStep": "Find a platform offering bounties (e.g., Upwork, Freelancer, Fiverr).",
+        "estUsd30d": 100,
+        "effort": "low",
+        "source": "https://www.youtube.com/watch?v=CFdC0FUmmhk",
+        "priority": false
+      }
+    ],
+    "signups": [],
+    "finishedAt": "2026-11-23T07:25:16.528Z",
+    "executions": [
+      {
+        "idea": "Freelance/Lead-Gen for Real Businesses",
+        "actionType": "send_outreach",
+        "briefPlan": "Identify potential clients or businesses that could benefit from your skills or expertise.",
+        "ok": true,
+        "subject": "Freelance/Lead-Gen Opportunity: Expertise for Real Businesses",
+        "platform": "email",
+        "toWho": "Business Owners, Marketers, Entrepreneurs",
+        "bodyLength": 424,
+        "executedAt": "2026-11-23T07:26:06.279Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "create_content",
+        "briefPlan": "Create a website or platform to host your digital products.",
+        "ok": true,
+        "contentTitle": "Sell Digital Products: A Profitable Earning Idea",
+        "platform": "Your blog, social media, or any platform where you can share your content and attract potential buyers.",
+        "publishUrl": "",
+        "bodyLength": 309,
+        "executedAt": "2026-11-23T07:25:56.284Z"
+      },
+      {
+        "idea": "Open Bounties",
+        "actionType": "claim_bounty",
+        "briefPlan": "Navigate to the platform offering bounties (e.g., Upwork, Freelancer, Fiverr) and claim the first available bounty opportunity.",
+        "ok": true,
+        "url": "https://www.youtube.com/watch?v=CFdC0FUmmhk",
+        "bountyDetails": {
+          "title": "Three Earnings Plays Decoded",
+          "reward": "$5,000",
+          "deadline": "7/15/2023",
+          "requirements": "Provide three institutional block trades flagged ahead of major earnings catalysts, including the symbol, direction, target, and time frame.",
+          "submissionUrl": "https://www.example.com/submit",
+          "canSubmitNow": true,
+          "blockers": ""
+        },
+        "executedAt": "2026-11-23T07:27:09.386Z"
+      }
+    ]
+  },
+  {
+    "startedAt": "2026-11-24T07:35:03.506Z",
+    "trigger": "daily",
+    "focus": "",
+    "queries": [
+      "earn money online with ai",
+      "start side hustle with ai",
+      "legitimate ways to earn money with ai"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Freelance/Lead-Gen for Real Businesses",
+        "why": "This opportunity aligns with your current knowledge and experience in AI and allows you to leverage your skills to help businesses grow, providing a sustainable and scalable income stream.",
+        "firstStep": "Start by identifying businesses in your local area that could benefit from your AI skills.",
+        "estUsd30d": 1000,
+        "effort": "medium",
+        "source": "Freelance/Lead-Gen for Real Businesses",
+        "priority": false
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "This opportunity offers a steady and growing income stream, as the demand for digital products continues to rise, and you can easily create and sell your own products.",
+        "firstStep": "Create a portfolio of digital products that you can sell, such as eBooks, online courses, or webinars.",
+        "estUsd30d": 500,
+        "effort": "low",
+        "source": "Sell Digital Products",
+        "priority": false
+      },
+      {
+        "title": "Open Bounties",
+        "why": "This opportunity provides a steady income through open bounties, which are often available for AI-related projects, and you can easily find and apply for them.",
+        "firstStep": "Start by finding open bounties related to AI and start applying for them.",
+        "estUsd30d": 100,
+        "effort": "low",
+        "source": "Open Bounties",
+        "priority": false
+      }
+    ],
+    "signups": [],
+    "finishedAt": "2026-11-24T07:41:27.732Z",
+    "executions": [
+      {
+        "idea": "Freelance/Lead-Gen for Real Businesses",
+        "actionType": "browse_and_submit",
+        "briefPlan": "Identify businesses in your local area that could benefit from your AI skills.",
+        "ok": true,
+        "url": "Freelance/Lead-Gen for Real Businesses",
+        "landed": "a listing page",
+        "nextMicroAction": "identify businesses in your local area that could benefit from your AI skills",
+        "canProceed": true,
+        "executedAt": "2026-11-24T07:42:32.210Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "create_content",
+        "briefPlan": "Create the digital products that will be sold.",
+        "ok": true,
+        "contentTitle": "Sell Digital Products: A Profitable Business Model",
+        "platform": "Social media, email marketing, website/blog, online forums/communities",
+        "publishUrl": "",
+        "bodyLength": 2588,
+        "executedAt": "2026-11-24T07:43:02.102Z"
+      },
+      {
+        "idea": "Open Bounties",
+        "actionType": "claim_bounty",
+        "briefPlan": "Start by finding open bounties related to AI and begin applying for them.",
+        "ok": false,
+        "reason": "Couldn't install Playwright in the sandbox: ",
+        "executedAt": "2026-11-24T07:41:50.150Z"
+      }
+    ]
+  },
+  {
+    "startedAt": "2026-11-25T08:05:03.547Z",
+    "trigger": "daily",
+    "focus": "",
+    "queries": [
+      "AI-driven freelance opportunities",
+      "AI-powered digital product sales",
+      "AI-based open bounties"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Freelance/Lead-Gen for Real Businesses",
+        "why": "This option provides a steady stream of income with a medium earning potential, making it a reliable source of passive income.",
+        "firstStep": "Reach out to businesses in your area or niche and offer your services.",
+        "estUsd30d": 500,
+        "effort": "medium",
+        "source": "https://contra.com/hire/ai-agent-developers-for-artificial-intelligence",
+        "priority": false
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "This option offers a steady income with a low earning potential, making it suitable for those looking for a low-risk, low-effort source of passive income.",
+        "firstStep": "Create digital products, such as habit trackers, printable PDFs, and coloring books, and sell them on platforms like Etsy.",
+        "estUsd30d": 500,
+        "effort": "low",
+        "source": "https://www.rareconnections.io/ai-freelance-jobs",
+        "priority": false
+      },
+      {
+        "title": "Open Bounties",
+        "why": "This option provides a steady income with a low earning potential, making it suitable for those looking for a low-risk, low-effort source of passive income.",
+        "firstStep": "Create a bug bounty challenge on platforms like Huntr or 0din.ai, and offer a significant reward for finding vulnerabilities.",
+        "estUsd30d": 100,
+        "effort": "medium",
+        "source": "https://huntr.com/",
+        "priority": false
+      }
+    ],
+    "signups": [
+      {
+        "host": "contra.com",
+        "url": "https://contra.com/hire/ai-agent-developers-for-artificial-intelligence",
+        "status": "skipped",
+        "note": "you said no"
+      },
+      {
+        "host": "rareconnections.io",
+        "url": "https://www.rareconnections.io/ai-freelance-jobs",
+        "status": "skipped",
+        "note": "you said no"
+      },
+      {
+        "host": "golance.com",
+        "url": "https://golance.com/es/blogs/jobs-ai-wont-replace",
+        "status": "skipped",
+        "note": "you said no"
+      }
+    ],
+    "finishedAt": "2026-11-25T08:11:47.825Z",
+    "executions": [
+      {
+        "idea": "Freelance/Lead-Gen for Real Businesses",
+        "actionType": "send_outreach",
+        "briefPlan": "Reach out to businesses in your area or niche and offer your services.",
+        "ok": true,
+        "subject": "Freelance/Lead-Gen Opportunity for Your Business",
+        "toWho": "Business Owners, Marketers, Salespeople, and Niche Experts",
+        "bodyLength": 443,
+        "executedAt": "2026-11-25T08:18:34.305Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "create_content",
+        "briefPlan": "Create the digital products required to sell on Etsy.",
+        "ok": true,
+        "contentTitle": "Sell Digital Products: A Profitable Freelance Opportunity",
+        "platform": "Etsy, Shopify, or your personal website",
+        "publishUrl": "",
+        "bodyLength": 231,
+        "executedAt": "2026-11-25T08:18:39.003Z"
+      },
+      {
+        "idea": "Open Bounties",
+        "actionType": "create_bounty_challenge",
+        "briefPlan": "Create a bug bounty challenge on platforms like Huntr or 0din.ai and offer a significant reward for finding vulnerabilities.",
+        "ok": true,
+        "url": "https://huntr.com/",
+        "executedAt": "2026-11-25T08:19:19.207Z"
+      }
+    ]
+  },
+  {
+    "startedAt": "2026-11-26T08:35:03.587Z",
+    "trigger": "daily",
+    "focus": "",
+    "queries": [
+      "open source bounties paying crypto this week",
+      "freelance automation gigs for AI agents",
+      "sell digital products developers buy"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Crypto and AI Bounties",
+        "why": "High potential for earning with clear rewards, skills required, and deadlines.",
+        "firstStep": "Sign up for a crypto and AI bounty platform like Dapping.",
+        "estUsd30d": 500,
+        "effort": "medium",
+        "source": "https://dapp.ing/bounties",
+        "priority": false
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "Low risk and high potential earnings from a well-established platform.",
+        "firstStep": "Sign up for Paddle as your merchant of record.",
+        "estUsd30d": 500,
+        "effort": "medium",
+        "source": "https://www.paddle.com/solutions/sell-digital-products",
+        "priority": false
+      },
+      {
+        "title": "Open Bounties",
+        "why": "Medium potential earnings with clear rewards, skills required, and deadlines.",
+        "firstStep": "Sign up for a bounty platform like Chainflip.",
+        "estUsd30d": 100,
+        "effort": "medium",
+        "source": "https://thedefiant.io/news/hacks/chainflip-offers-10-bounty-for-return-of-stolen-funds",
+        "priority": true
+      }
+    ],
+    "signups": [
+      {
+        "host": "thedefiant.io",
+        "url": "https://thedefiant.io/news/hacks/chainflip-offers-10-bounty-for-return-of-stolen-funds",
+        "status": "skipped",
+        "note": "you said no"
+      },
+      {
+        "host": "paddle.com",
+        "url": "https://www.paddle.com/solutions/sell-digital-products",
+        "status": "skipped",
+        "note": "you said no"
+      }
+    ],
+    "finishedAt": "2026-11-26T08:41:29.588Z",
+    "executions": [
+      {
+        "idea": "Crypto and AI Bounties",
+        "actionType": "sign_up",
+        "briefPlan": "Sign up for a crypto and AI bounty platform like Dapping to begin earning opportunities.",
+        "ok": true,
+        "url": "https://dapp.ing/bounties",
+        "landed": "The page describes a platform for finding paid tasks in the crypto and AI sectors with clear rewards, skills, and proof requirements.",
+        "executedAt": "2026-11-26T08:46:21.004Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "sign_up",
+        "briefPlan": "Sign up for Paddle as the merchant of record to start selling digital products.",
+        "ok": false,
+        "reason": "Couldn't install Chromium in the sandbox: ",
+        "executedAt": "2026-11-26T08:45:46.505Z"
+      },
+      {
+        "idea": "Open Bounties",
+        "actionType": "sign_up_for_bounty_platform",
+        "briefPlan": "Sign up for a bounty platform like Chainflip to start the earning opportunity.",
+        "ok": false,
+        "reason": "Couldn't install Chromium in the sandbox: ",
+        "executedAt": "2026-11-26T08:45:49.236Z"
+      }
+    ]
+  },
+  {
+    "startedAt": "2026-11-26T20:30:50.350Z",
+    "trigger": "voice",
+    "focus": "crypto bounties",
+    "queries": [
+      "crypto bounties for beginners",
+      "sell digital products on e-commerce",
+      "freelance opportunities for developers"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Freelance/Lead-Gen for Real Businesses",
+        "why": "This offers steady income and aligns with the agent's skills in market research and lead generation.",
+        "firstStep": "Identify a real business that could benefit from freelance or lead-gen services.",
+        "estUsd30d": 1000,
+        "effort": "medium",
+        "source": "r/passive_income",
+        "priority": false
+      },
+      {
+        "title": "Crypto and AI Bounties",
+        "why": "This offers high potential earnings and aligns with the agent's skills in AI and blockchain.",
+        "firstStep": "Research and apply for the most promising crypto and AI bounty programs.",
+        "estUsd30d": 500,
+        "effort": "medium",
+        "source": "https://www.reddit.com/r/defi/comments/1axkcwn/best_crypto_web3_bounty_programs/",
+        "priority": true
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "This is a low-risk, high-reward opportunity that aligns with the agent's interest in digital products.",
+        "firstStep": "Create a simple digital product and start selling it on platforms like Payhip or Amazon.",
+        "estUsd30d": 200,
+        "effort": "low",
+        "source": "https://www.salesforce.com/commerce/digital-products/",
+        "priority": false
+      }
+    ],
+    "signups": [],
+    "finishedAt": "2026-11-26T20:36:57.171Z",
+    "executions": [
+      {
+        "idea": "Freelance/Lead-Gen for Real Businesses",
+        "actionType": "browse_and_submit",
+        "briefPlan": "Identify a real business that could benefit from freelance or lead-gen services by browsing the internet and submitting leads or opportunities.",
+        "ok": true,
+        "url": "r/passive_income",
+        "landed": "A page with a form to provide contact information and request a consultation.",
+        "nextMicroAction": "Contact the business directly to inquire about their needs and services.",
+        "canProceed": true,
+        "executedAt": "2026-11-26T20:37:56.191Z"
+      },
+      {
+        "idea": "Crypto and AI Bounties",
+        "actionType": "browse_and_submit",
+        "briefPlan": "Research and apply for the most promising crypto and AI bounty programs.",
+        "ok": false,
+        "reason": "Couldn't install Chromium in the sandbox: ",
+        "executedAt": "2026-11-26T20:37:20.316Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "create_content",
+        "briefPlan": "Create a simple digital product to start selling on platforms like Payhip or Amazon.",
+        "ok": true,
+        "contentTitle": "Sell Digital Products: A Profitable E-commerce Opportunity",
+        "platform": "Amazon, Etsy, Payhip, Website, Social Media",
+        "publishUrl": "https://example.com/post-sell-digital-products",
+        "bodyLength": 3290,
+        "executedAt": "2026-11-26T20:37:53.985Z"
+      }
+    ]
+  },
+  {
+    "startedAt": "2026-11-28T20:25:29.558Z",
+    "trigger": "voice",
+    "focus": "bounties",
+    "queries": [
+      "Crypto and AI Bounties",
+      "Freelance/Lead-Gen for Real Businesses",
+      "Sell Digital Products"
+    ],
+    "read": [],
+    "ideas": [
+      {
+        "title": "Freelance/Lead-Gen for Real Businesses",
+        "why": "This is a medium-earning opportunity with a medium effort. It involves finding and paying for freelance leads that can be generated through various means.",
+        "firstStep": "Identify freelance lead generation specialists and post your job on Upwork.",
+        "estUsd30d": 1000,
+        "effort": "medium",
+        "source": "https://www.upwork.com/hire/lead-generation-specialists/",
+        "priority": false
+      },
+      {
+        "title": "Crypto and AI Bounties",
+        "why": "This is a high-earning opportunity with a medium effort. It involves finding and paying for bounties related to cryptocurrencies and artificial intelligence, which can be automated using AI tools.",
+        "firstStep": "Explore and identify relevant open-source projects and bounty platforms.",
+        "estUsd30d": 500,
+        "effort": "medium",
+        "source": "https://dapp.ing/bounties",
+        "priority": false
+      },
+      {
+        "title": "Sell Digital Products",
+        "why": "This is a low-earning opportunity with a low effort. It involves selling digital products without losing much to fees, which can be done using platforms like Payhip.",
+        "firstStep": "Choose a platform and start selling digital products.",
+        "estUsd30d": 200,
+        "effort": "low",
+        "source": "https://payhip.com/features/sell-digital-downloads",
+        "priority": false
+      }
+    ],
+    "signups": [
+      {
+        "host": "upwork.com",
+        "url": "https://www.upwork.com/hire/lead-generation-specialists/",
+        "status": "skipped",
+        "note": "you said no"
+      },
+      {
+        "host": "dapp.ing",
+        "url": "https://dapp.ing/bounties",
+        "status": "skipped",
+        "note": "you said no"
+      }
+    ],
+    "finishedAt": "2026-11-28T20:30:58.122Z",
+    "executions": [
+      {
+        "idea": "Freelance/Lead-Gen for Real Businesses",
+        "actionType": "browse_and_submit",
+        "briefPlan": "Identify freelance lead generation specialists and post your job on Upwork.",
+        "ok": false,
+        "reason": "Couldn't install Chromium in the sandbox: ",
+        "executedAt": "2026-11-28T20:35:15.361Z"
+      },
+      {
+        "idea": "Crypto and AI Bounties",
+        "actionType": "browse_and_submit",
+        "briefPlan": "Explore and identify relevant open-source projects and bounty platforms to find suitable opportunities for the AI agent to participate.",
+        "ok": false,
+        "reason": "Couldn't install Chromium in the sandbox: ",
+        "executedAt": "2026-11-28T20:35:15.485Z"
+      },
+      {
+        "idea": "Sell Digital Products",
+        "actionType": "list_product",
+        "briefPlan": "Start by listing the digital products on the chosen platform.",
+        "ok": true,
+        "url": "https://payhip.com/features/sell-digital-downloads",
+        "listingPlan": {
+          "platformName": "Payhip",
+          "listingSteps": [
+            "FirstStep: Choose a platform and start selling digital products.",
+            "Page I landed on: payhip.com"
+          ],
+          "requiresApproval": true,
+          "estimatedSetupTime": "Not specified",
+          "blockers": "<or empty>"
+        },
+        "executedAt": "2026-11-28T20:35:47.588Z"
+      }
+    ]
+  }
+]

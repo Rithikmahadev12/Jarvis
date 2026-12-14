@@ -1,0 +1,110 @@
+[
+  {
+    "type": "plan",
+    "usedModel": "groq",
+    "command": "YouTube",
+    "plan": {
+      "app": "YouTube",
+      "package": "com.google.android.youtube",
+      "summary": "Open YouTube and search for hi",
+      "steps": [
+        {
+          "action": "open_app",
+          "package": "com.google.android.youtube",
+          "app_name": "YouTube",
+          "wait_ms": 2500
+        },
+        {
+          "action": "wait",
+          "ms": 1000
+        },
+        {
+          "action": "tap_element",
+          "description": "Search magnifying glass icon at top of screen",
+          "fallback_text": "Search"
+        },
+        {
+          "action": "wait",
+          "ms": 600
+        },
+        {
+          "action": "type_text",
+          "text": "hi"
+        },
+        {
+          "action": "wait",
+          "ms": 400
+        },
+        {
+          "action": "tap_element",
+          "description": "Search or Go button on keyboard",
+          "fallback_text": "Search"
+        }
+      ]
+    },
+    "ts": "2026-10-25T06:33:16.540Z"
+  },
+  {
+    "type": "plan",
+    "command": "YouTube",
+    "plan": {
+      "app": "YouTube",
+      "package": "com.google.android.youtube",
+      "summary": "Open YouTube app",
+      "steps": [
+        {
+          "action": "open_app",
+          "package": "com.google.android.youtube",
+          "app_name": "YouTube"
+        },
+        {
+          "action": "wait",
+          "ms": 1500
+        }
+      ]
+    },
+    "ts": "2026-10-25T05:04:11.038Z"
+  },
+  {
+    "type": "plan",
+    "command": "YouTube",
+    "plan": {
+      "app": "YouTube",
+      "package": "com.google.android.youtube",
+      "summary": "Open YouTube",
+      "steps": [
+        {
+          "action": "open_app",
+          "package": "com.google.android.youtube",
+          "app_name": "YouTube"
+        },
+        {
+          "action": "wait",
+          "ms": 1500
+        }
+      ]
+    },
+    "ts": "2026-10-25T01:21:51.565Z"
+  },
+  {
+    "type": "plan",
+    "command": "YouTube",
+    "plan": {
+      "app": "YouTube",
+      "package": "com.google.android.youtube",
+      "summary": "Open YouTube",
+      "steps": [
+        {
+          "action": "open_app",
+          "package": "com.google.android.youtube",
+          "app_name": "YouTube"
+        },
+        {
+          "action": "wait",
+          "ms": 1500
+        }
+      ]
+    },
+    "ts": "2026-10-25T01:20:17.652Z"
+  }
+]

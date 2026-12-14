@@ -1,0 +1,25 @@
+{
+  "areas": [
+    "Portland, OR",
+    "Beaverton, OR",
+    "Gresham, OR",
+    "Hillsboro, OR"
+  ],
+  "categories": [
+    "restaurant",
+    "cafe",
+    "fast_food",
+    "bakery",
+    "hairdresser",
+    "barber",
+    "beauty",
+    "car_repair",
+    "florist",
+    "laundry",
+    "tailor",
+    "butcher"
+  ],
+  "countryCode": "1",
+  "nextAreaIndex": 2,
+  "autoEnabled": true
+}
