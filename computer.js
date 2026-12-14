@@ -929,7 +929,7 @@ async function ensureOllama(model = SANDBOX_OLLAMA_VISION_MODEL) {
     // before any real request. Without this the first earn-brain llmJson call
     // hits Ollama while it's still loading and gets a truncated/garbage JSON.
     console.log(`[COMPUTER] Warming up "${model}" — loading weights into sandbox memory...`);
-    const warmBody = JSON.stringify({ model, stream: false, messages: [{ role: "user", content: "ping" }] });
+    const warmBody = JSON.stringify({ model, stream: false, keep_alive: -1, options: { num_ctx: 4096, num_predict: 1 }, messages: [{ role: "user", content: "ping" }] });
     const warmPath = `/tmp/jarvis_ollama_warmup_${Date.now()}.json`;
     await desktopWriteFile(warmPath, warmBody);
     const warmup = await desktopRunCommand(
@@ -1021,7 +1021,7 @@ async function ollamaChat(messages, opts = {}) {
     stream: false,
     messages,
     keep_alive: opts.keepAlive ?? -1,   // chat model stays loaded; the coder unloads to free RAM
-    options: { temperature: opts.temperature ?? 0.4, ...(opts.numCtx ? { num_ctx: opts.numCtx } : {}) },
+    options: { temperature: opts.temperature ?? 0.4, num_ctx: opts.numCtx || 4096, ...(opts.numPredict ? { num_predict: opts.numPredict } : {}) },
   };
   if (opts.tools && opts.tools.length) {
     body.tools = opts.tools;
@@ -1035,7 +1035,7 @@ async function ollamaChat(messages, opts = {}) {
   const reqPath = `/tmp/jarvis_ollama_chat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.json`;
   await desktopWriteFile(reqPath, JSON.stringify(body));
   const res = await desktopRunCommand(
-    `curl -s -X POST http://127.0.0.1:11434/api/chat -H "Content-Type: application/json" -d @${reqPath}`,
+    `curl -s --max-time ${Math.ceil((opts.timeoutMs || 300000) / 1000)} -X POST http://127.0.0.1:11434/api/chat -H "Content-Type: application/json" -d @${reqPath}`,
     { timeoutMs: opts.timeoutMs || 5 * 60 * 1000 }   // 5 min — 3b on sandbox CPU needs room for big prompts
   );
   if (!res.ok || !res.stdout) throw new Error("Self-hosted Ollama chat request failed inside the sandbox.");
