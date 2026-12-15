@@ -67,6 +67,28 @@ function getEarnBrain() {
 const BOOT_DELAY_MS    = 35_000;
 const PASSIVE_WAIT_MS  = 5 * 60_000;
 const PROCESS_START    = Date.now();
+
+// ── instance fingerprint (so a 409 can be traced to WHO is polling) ──
+const os = require("os");
+const INSTANCE = (() => {
+  const onRender = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+  return {
+    where:   onRender ? "RENDER" : "NOT-RENDER (local PC / other host)",
+    service: process.env.RENDER_SERVICE_NAME || "-",
+    render:  process.env.RENDER_INSTANCE_ID || "-",
+    commit:  String(process.env.RENDER_GIT_COMMIT || "-").slice(0, 7),
+    host:    os.hostname(),
+    platform: `${os.platform()}/${os.arch()}`,
+    pid:     process.pid,
+    started: new Date(PROCESS_START).toISOString(),
+  };
+})();
+const instanceTag = () =>
+  `[${INSTANCE.where} service=${INSTANCE.service} instance=${INSTANCE.render} commit=${INSTANCE.commit} host=${INSTANCE.host} pid=${INSTANCE.pid} up=${Math.round((Date.now() - PROCESS_START) / 60000)}min]`;
+console.log(`[WA-POLLER] 🪪 This process: ${instanceTag()} started ${INSTANCE.started} (${INSTANCE.platform})`);
+if (INSTANCE.where !== "RENDER") {
+  console.warn("[WA-POLLER] ⚠ This process is NOT on Render but has a WhatsApp key. If Render is also running, the two will fight (409).");
+}
 let   _bootDelayDone   = false;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -543,6 +565,7 @@ async function pollLoop(account) {
       break;
     }
     console.warn(`[WA-POLLER] 🔒 Session held by old process for ${userKey} (probe ${probeAttempt}) — waiting ${PASSIVE_WAIT_MS / 60000} min.`);
+    console.warn(`[WA-POLLER] 🔎 probe conflict — me: ${instanceTag()}`);
     await sleep(PASSIVE_WAIT_MS);
   }
 
@@ -665,6 +688,9 @@ async function pollLoop(account) {
         dupCount++;
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
         console.warn(`[WA-POLLER] 🔒 Mid-run 409 for ${userKey} (${dupCount}) — waiting ${waitAfter / 60000} min.`);
+        console.warn(`[WA-POLLER] 🔎 409 detail — me: ${instanceTag()} | key …${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
+        if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] 🔎 I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
+        else console.warn("[WA-POLLER] 🔎 I am NOT on Render — I may be the one causing the 409 for the Render copy. Stop this process.");
       } else if (is429) {
         waitAfter  = 60_000;
         errorCount = 0;

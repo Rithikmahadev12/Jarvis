@@ -28,7 +28,7 @@ function num(key, fallback) {
 
 function cfg() {
   return {
-    template:        str("REVAMP_TEMPLATE", "electrician"),
+    template:        str("REVAMP_TEMPLATE", "auto"),   // "auto" = electrician template for electricians, generic for everyone else
     defaultIndustry: str("REVAMP_DEFAULT_INDUSTRY", "electrician"),
     defaultCity:     str("REVAMP_DEFAULT_CITY", ""),
     batchSize:       Math.max(1, num("REVAMP_BATCH_SIZE", 5)),

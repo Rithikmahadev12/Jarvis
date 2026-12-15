@@ -23,10 +23,22 @@ const path   = require("path");
 const crypto = require("crypto");
 
 const TEMPLATES_DIR = path.join(__dirname, "templates");
+const GENERIC = "generic";
 
 function listTemplates() {
-  if (!fs.existsSync(TEMPLATES_DIR)) return [];
-  return fs.readdirSync(TEMPLATES_DIR).filter(n => fs.existsSync(path.join(TEMPLATES_DIR, n, "dist", "index.html")));
+  const prepared = fs.existsSync(TEMPLATES_DIR)
+    ? fs.readdirSync(TEMPLATES_DIR).filter(n => fs.existsSync(path.join(TEMPLATES_DIR, n, "dist", "index.html")))
+    : [];
+  // "generic" is rendered in code (revamp-generic.js) from AI-written copy, so it has no dist folder.
+  return [...prepared, GENERIC];
+}
+
+/**
+ * Which template fits a trade. Only electricians get the electrician template;
+ * everything else gets the generic one (never electrical copy on a cafe).
+ */
+function templateFor(industry) {
+  return /electric/i.test(String(industry || "")) ? "electrician" : GENERIC;
 }
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
@@ -35,7 +47,9 @@ const EMAIL_OK = /^[^\s@<>"\\]+@[^\s@<>"\\]+\.[^\s@<>"\\]+$/;
 
 function validate(data) {
   if (!data || typeof data !== "object") throw new Error("Business details must be an object.");
-  const template = data.template || "electrician";
+  // No template and no industry = a legacy caller/job from before the generic template existed: keep electrician.
+  const requested = data.template && data.template !== "auto" ? data.template : (data.industry ? templateFor(data.industry) : "electrician");
+  const template = requested;
   if (!listTemplates().includes(template)) {
     throw new Error(`Template "${template}" is not available. Available: ${listTemplates().join(", ") || "none"}.`);
   }
@@ -48,6 +62,8 @@ function validate(data) {
     const v = value.trim();
     if (v) business[key] = v;
   }
+  if (typeof data.industry === "string" && data.industry.trim() && data.industry.length <= 80 && !/[\u0000-\u001f]/.test(data.industry)) business.industry = data.industry.trim();
+  if (template === GENERIC && data.content && typeof data.content === "object") business.content = data.content;
   if (!business.name) throw new Error("Business name is required.");
   if (!business.phone && !business.email) throw new Error("Provide a phone number or an email address.");
   if (business.phone && !PHONE_OK.test(business.phone)) throw new Error("Use a phone number with digits, spaces, +, brackets or dashes.");
@@ -93,6 +109,20 @@ function createSite(data, outputRoot) {
   const dir = path.join(root, id);
   const siteDir = path.join(dir, "site");
 
+  if (template === GENERIC) {
+    const Copy = require("./revamp-copy"), Generic = require("./revamp-generic");
+    // Content normally arrives stored on the job; the plain fallback keeps a rebuild from ever failing.
+    const base = Copy.fallbackCopy({ name: business.name, industry: business.industry, city: business.city, hasPhone: !!business.phone, hasEmail: !!business.email });
+    business.content = Copy.validateContent(business.content, base) || base;
+    fs.mkdirSync(siteDir, { recursive: true });
+    fs.writeFileSync(path.join(siteDir, "index.html"), Generic.render({ business, content: business.content }));
+    fs.writeFileSync(path.join(siteDir, "robots.txt"), "User-agent: *\nDisallow: /\n");
+    fs.writeFileSync(path.join(siteDir, "vercel.json"), JSON.stringify({ headers: [{ source: "/(.*)", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] }] }, null, 2));
+    const generic = { id, template, business, dir, siteDir, seconds: (Date.now() - started) / 1000 };
+    fs.writeFileSync(path.join(dir, "website.json"), JSON.stringify({ ...generic, dir: undefined, siteDir: undefined }, null, 2));
+    return generic;
+  }
+
   copyDir(path.join(source, "dist"), siteDir, new Set([".prepared.json"]));
   fs.writeFileSync(path.join(siteDir, "business.js"), "window.WEBSITE_BUSINESS = " + safeJson(business) + ";\n");
 
@@ -124,4 +154,4 @@ function listFiles(dir) {
   return out;
 }
 
-module.exports = { createSite, validate, listTemplates, listFiles, escapeHtml, safeJson };
+module.exports = { createSite, validate, listTemplates, templateFor, listFiles, escapeHtml, safeJson };

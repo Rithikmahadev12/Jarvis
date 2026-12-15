@@ -105,8 +105,16 @@ async function main() {
     const b = p.business;
     const acct = current.account;           // pinned: `current` may roll to the next account below
     try {
-      const made = Site.createSite({ ...b, template: c.template });
-      await require("../revamp-assets").personalize(made.siteDir, b);
+      // Right template for the trade, and AI-written copy for the generic one (stored on the job so edits/delivery rebuild the same text).
+      const template = c.template && c.template !== "auto" ? c.template : Site.templateFor(industry);
+      const biz = { ...b, industry: b.industry || industry };
+      if (template === "generic") {
+        biz.content = await require("../revamp-copy").writeCopy(biz);
+        log(`${b.name}: wrote ${biz.content.source === "ai" ? "AI" : "plain fallback"} copy for the ${industry} site.`);
+      }
+      const made = Site.createSite({ ...biz, template });
+      const pr = await require("../revamp-assets").personalize(made.siteDir, biz);
+      if (pr && pr.stockUrls && pr.stockUrls.length) biz.stock = pr.stockUrls;   // saved on the job so rebuilds match
       const dep = await Vercel.deploySite(acct, made.siteDir, b.name);
       if (!dep.ok) { log(`${b.name}: deploy failed — ${dep.error}`); continue; }
       const ver = await Vercel.verifyPublic(dep.url);
@@ -124,7 +132,7 @@ async function main() {
       const id = await Store.newJobId();
       const manual = !b.contact_url;
       const job = {
-        id, status: "awaiting_approval", template: c.template, business: b, previewUrl: dep.url,
+        id, status: "awaiting_approval", template, business: biz, previewUrl: dep.url,
         vercel: { accountIndex: acct.index, projectId: dep.projectId, projectName: dep.projectName },
         message: msg, findings: p.findings, weakness: p.weakness, form: p.form, manual,
         industry, city, createdAt: new Date().toISOString(), notifiedAt: new Date().toISOString(),

@@ -77,6 +77,12 @@ jobs:
           VERCEL_TEAM_ID4:   ${{ secrets.VERCEL_TEAM_ID4 }}
           VERCEL_TOKEN5:     ${{ secrets.VERCEL_TOKEN5 }}
           VERCEL_TEAM_ID5:   ${{ secrets.VERCEL_TEAM_ID5 }}
+          # AI copy for non-electrician sites (without a key Jarvis falls back to plain copy)
+          GROQ_API_KEY:  ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEY2: ${{ secrets.GROQ_API_KEY2 }}
+          GROQ_API_KEY3: ${{ secrets.GROQ_API_KEY3 }}
+          # optional: free stock photos for the trade (pexels.com/api)
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           # optional settings (leave the secret unset to use the default)
           SENDER_NAME:                ${{ secrets.SENDER_NAME }}
           REVAMP_SENDER_EMAIL:        ${{ secrets.REVAMP_SENDER_EMAIL }}

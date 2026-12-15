@@ -39,9 +39,78 @@ function faviconSvg(name, color) {
     `<text x="32" y="43" font-family="Arial,sans-serif" font-size="30" font-weight="700" fill="#fff" text-anchor="middle">${initials}</text></svg>`;
 }
 
+
+const extOf = (b) => ((b[0] === 0xff && b[1] === 0xd8) ? "jpg" : b.subarray(1, 4).toString() === "PNG" ? "png" : "webp");
+const rankBy = (seed, key) => crypto.createHash("sha256").update(`${seed}|${key}`).digest("hex");
+
+function templateOf(siteDir) {
+  try { return JSON.parse(fs.readFileSync(path.join(siteDir, "..", "website.json"), "utf8")); } catch { return {}; }
+}
+
+/** Free stock photos for a trade (Pexels). Returns [] with no key, no network, or no match. */
+async function stockUrls(industry, seed, fetchImpl, n) {
+  const key = process.env.PEXELS_API_KEY;
+  if (!key || !industry || n <= 0) return [];
+  try {
+    const res = await fetchImpl(`https://api.pexels.com/v1/search?query=${encodeURIComponent(industry)}&per_page=15&size=medium`, { headers: { Authorization: key }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.photos || []).map((p) => p && p.src && (p.src.large || p.src.medium)).filter(Boolean)
+      .sort((a, b) => rankBy(seed, a).localeCompare(rankBy(seed, b))).slice(0, n);
+  } catch { return []; }
+}
+
+async function download(url, fetchImpl, seen) {
+  try {
+    const res = await fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok || Number(res.headers.get("content-length") || 0) > MAX_BYTES) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    const k = crypto.createHash("sha256").update(buf).digest("hex");
+    if (!isPhoto(buf) || seen.has(k)) return null;
+    seen.add(k);
+    return buf;
+  } catch { return null; }
+}
+
+/** Generic template: collect photos (their own first, then stock) and re-render the page with them. */
+async function personalizeGeneric(siteDir, business, fetchImpl) {
+  const Copy = require("./revamp-copy"), Generic = require("./revamp-generic");
+  const meta = templateOf(siteDir);
+  const content = business.content || (meta.business && meta.business.content);
+  if (!content) return { own: 0, stock: 0 };
+  const WANT = 3, seen = new Set(), got = [];
+  for (const url of business.images || []) {
+    if (got.length >= WANT) break;
+    const buf = await download(url, fetchImpl, seen);
+    if (buf) got.push({ buf, stock: false });
+  }
+  const own = got.length;
+  // Reuse the stock photos picked at preview time so edits and delivery match the preview.
+  const PEXELS = /^https:\/\/images\.pexels\.com\//;
+  const saved = (Array.isArray(business.stock) ? business.stock : []).filter((u) => typeof u === "string" && PEXELS.test(u));
+  const stockPick = saved.length ? saved : await stockUrls(business.industry, business.name, fetchImpl, WANT - own);
+  const stockUsed = [];
+  for (const url of stockPick) {
+    if (got.length >= WANT) break;
+    const buf = await download(url, fetchImpl, seen);
+    if (buf) { got.push({ buf, stock: true }); stockUsed.push(url); }
+  }
+  const dir = path.join(siteDir, "images");
+  fs.mkdirSync(dir, { recursive: true });
+  const photos = got.map((g, i) => {
+    const file = `images/photo-${i + 1}.${extOf(g.buf)}`;
+    fs.writeFileSync(path.join(siteDir, file), g.buf);
+    return { file, alt: g.stock ? "Stock photograph, for illustration only" : `${business.name}`, stock: g.stock };
+  });
+  const html = Generic.render({ business: { ...business, content }, content, photos, stockCredit: photos.some((p) => p.stock) });
+  fs.writeFileSync(path.join(siteDir, "index.html"), html);
+  return { own, stock: got.length - own, stockUrls: stockUsed };
+}
+
 /** Mutates the generated site folder. Never throws for a bad image: the stock photo stays. */
 async function personalize(siteDir, business, { fetchImpl = fetch } = {}) {
   fs.writeFileSync(path.join(siteDir, "favicon.svg"), faviconSvg(business.name, business.theme_color));
+  if (templateOf(siteDir).template === "generic") return personalizeGeneric(siteDir, business, fetchImpl);
   const dir = path.join(siteDir, "images");
   if (!fs.existsSync(dir)) return { own: 0 };
   const slots = fs.readdirSync(dir).filter((f) => /\.jpe?g$/i.test(f)).sort();

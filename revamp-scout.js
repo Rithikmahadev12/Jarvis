@@ -272,7 +272,7 @@ async function findProspects({ industry, city, limit, known, log = () => {} } = 
 
       const info = extractContact(html, host);
       if (!info.name || (!info.phone && !info.email)) { skipped.push({ url: origin, reason: "no usable name/contact details" }); continue; }
-      const business = { ...info, website: origin, theme_color: pickThemeColor(html), images: require("./revamp-assets").ownImageUrls(html, origin) };
+      const business = { ...info, industry, facts: require("./revamp-copy").pageFacts(html), website: origin, theme_color: pickThemeColor(html), images: require("./revamp-assets").ownImageUrls(html, origin) };
       if (known && known(business)) { skipped.push({ url: origin, reason: "already contacted/opted out" }); continue; }
 
       // Contact form: homepage first, then likely contact pages.
