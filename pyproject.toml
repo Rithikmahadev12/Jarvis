@@ -15,6 +15,8 @@ dependencies = [
     "requests>=2.28",
     "opencv-python-headless>=4.8",
     "mss>=9.0",
+    "openwakeword>=0.4",
+    "onnxruntime>=1.16",
     "dxcam>=0.0.5; sys_platform == 'win32'",
 ]
 
