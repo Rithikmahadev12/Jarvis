@@ -8,7 +8,7 @@ import time
 
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QPoint, QPointF, QRect, QRectF,
                             QTimer, QVariantAnimation, Qt, Signal)
-from PySide6.QtGui import (QColor, QConicalGradient, QGuiApplication, QPainter, QPainterPath,
+from PySide6.QtGui import (QRegion, QColor, QConicalGradient, QGuiApplication, QPainter, QPainterPath,
                            QPen, QRadialGradient)
 from PySide6.QtWidgets import QWidget
 
@@ -43,6 +43,7 @@ class PetWindow(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.tap_ms, self.hold_ms = tap_ms, hold_ms
+        self.ghost = False           # True = invisible anchor for the panels, no cat
         self.state = "idle"
         self._t0 = time.monotonic()
         self._scale, self._rot, self._opacity = 1.0, 0.0, 1.0
@@ -93,6 +94,18 @@ class PetWindow(QWidget):
     def default_spot(self) -> QPoint:
         g = QGuiApplication.primaryScreen().availableGeometry()
         return QPoint(g.right() - W - 40, g.bottom() - H - 20)
+
+    def set_ghost(self, on: bool) -> None:
+        self.ghost = on
+        if on:
+            self._frame.stop()
+            self.setMask(QRegion(0, 0, 1, 1))     # nothing to see, clicks pass through
+        else:
+            self.clearMask()
+            self._scale = 1.0
+            if self.isVisible():
+                self._frame.start()
+        self.update()
 
     # ----- state ------------------------------------------------------------
     def talk(self, seconds: float = 2.0) -> None:
@@ -168,6 +181,10 @@ class PetWindow(QWidget):
     def summon(self, spot: QPoint | None = None) -> None:
         self.move(spot or self.default_spot())
         self._sleeping = False
+        if self.ghost:
+            self._scale, self._rot = 1.0, 0.0
+            self.show()
+            return
         self._scale, self._rot = 0.0, 0.0
         self.show()
         self.raise_()
@@ -182,6 +199,9 @@ class PetWindow(QWidget):
             self._frame.stop()
             if then:
                 then()
+        if self.ghost:
+            finish()
+            return
         self._anim(self._scale, 0, 260, self._set_scale, QEasingCurve(QEasingCurve.Type.InBack), done=finish)
 
     def teleport(self) -> None:
@@ -287,6 +307,8 @@ class PetWindow(QWidget):
         p.restore()
 
     def paintEvent(self, _event) -> None:
+        if self.ghost:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
