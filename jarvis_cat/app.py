@@ -57,6 +57,8 @@ def main(argv: Optional[list] = None) -> int:
     keepalive.start(250)
 
     ctrl.start(show_now=args.now, use_mic=not args.no_mic)
+    from .tray import make_tray
+    tray = make_tray(app, ctrl)   # noqa: F841  (must stay alive)
     code = app.exec()
     ctrl.server.shutdown()
     return code

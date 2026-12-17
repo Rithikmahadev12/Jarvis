@@ -1,0 +1,25 @@
+name: build jarvis exe
+# Only needed once, or when the launcher or the libraries change. Code updates need no rebuild.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["launcher/**", "jarvis_cat/vendor/**", "pyproject.toml", ".github/workflows/jarvis-exe.yml"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install . pyinstaller
+      - run: python launcher/build.py
+      - run: Compress-Archive -Path dist/Jarvis -DestinationPath Jarvis-windows.zip
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view jarvis-latest *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create jarvis-latest --title "Jarvis app" --notes "Unzip, run Jarvis.exe" --latest=false }
+          gh release upload jarvis-latest Jarvis-windows.zip --clobber

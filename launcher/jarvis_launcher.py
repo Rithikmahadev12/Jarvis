@@ -1,0 +1,147 @@
+"""Jarvis.exe: update the code from GitHub, then run it. Libraries live in the exe, jarvis_cat does not."""
+
+import ctypes
+import io
+import json
+import os
+import shutil
+import sys
+import traceback
+import urllib.request
+import zipfile
+from pathlib import Path
+
+DEFAULTS = {"repo": "Rithikmahadev12/Jarvis", "branch": "main", "token": "",
+            "server_url": "", "autostart": True}
+HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp"
+CODE, PREV, SHA, BAD = HOME / "code", HOME / "code.prev", HOME / "sha.txt", HOME / "bad.txt"
+FROZEN = getattr(sys, "frozen", False)
+
+
+def settings() -> dict:
+    path = HOME / "launcher.json"
+    cfg = dict(DEFAULTS)
+    if path.exists():
+        cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
+    if not cfg["server_url"]:
+        import tkinter
+        from tkinter import simpledialog
+        root = tkinter.Tk()
+        root.withdraw()
+        answer = simpledialog.askstring("Jarvis", "Your Jarvis server address (the Render URL):")
+        root.destroy()
+        cfg["server_url"] = (answer or "").strip().rstrip("/")
+    path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return cfg
+
+
+def get(url: str, token: str, accept: str = "*/*") -> bytes:
+    headers = {"User-Agent": "jarvis-launcher", "Accept": accept}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+        return r.read()
+
+
+def update(cfg: dict) -> None:
+    """Fetch new code if the branch moved. Any failure leaves the working copy alone."""
+    api = f"https://api.github.com/repos/{cfg['repo']}"
+    sha = get(f"{api}/commits/{cfg['branch']}", cfg["token"], "application/vnd.github.sha").decode().strip()
+    seen = [p.read_text().strip() for p in (SHA, BAD) if p.exists()]
+    if sha in seen:
+        return
+    new = HOME / "code.new"
+    shutil.rmtree(new, ignore_errors=True)
+    with zipfile.ZipFile(io.BytesIO(get(f"{api}/zipball/{sha}", cfg["token"]))) as z:
+        for name in z.namelist():
+            rel = name.split("/", 1)[-1]
+            wanted = rel == "config.json" or rel.startswith("jarvis_cat/")
+            if not wanted or rel.endswith("/") or ".." in rel.split("/"):
+                continue
+            target = new / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = z.read(name)
+            if rel.endswith(".py"):
+                compile(data, rel, "exec")          # a syntax error rejects the whole update
+            target.write_bytes(data)
+    if not (new / "jarvis_cat" / "wake.py").exists():
+        return                                      # older code than this launcher expects
+    shutil.rmtree(PREV, ignore_errors=True)
+    if CODE.exists():
+        CODE.rename(PREV)
+    new.rename(CODE)
+    SHA.write_text(sha)
+
+
+def seed() -> None:
+    """First run: use the copy packed into the exe."""
+    if (CODE / "jarvis_cat").exists():
+        return
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    src = base / "seed" if FROZEN else base
+    shutil.copytree(src / "jarvis_cat", CODE / "jarvis_cat", dirs_exist_ok=True)
+    if (src / "config.json").exists():
+        shutil.copy(src / "config.json", CODE / "config.json")
+
+
+def autostart(on: bool) -> None:
+    if sys.platform != "win32" or not FROZEN:
+        return
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run",
+                        0, winreg.KEY_SET_VALUE) as key:
+        if on:
+            winreg.SetValueEx(key, "Jarvis", 0, winreg.REG_SZ, f'"{sys.executable}"')
+        else:
+            try:
+                winreg.DeleteValue(key, "Jarvis")
+            except FileNotFoundError:
+                pass
+
+
+def only_one(wait: bool) -> bool:
+    if sys.platform != "win32":
+        return True
+    import time
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for _ in range(40 if wait else 1):
+        handle = k.CreateMutexW(None, False, "JarvisAppSingleton")
+        if ctypes.get_last_error() != 183:          # 183 = already exists
+            return True
+        k.CloseHandle(ctypes.c_void_p(handle))
+        time.sleep(0.5)
+    return False
+
+
+def main() -> int:
+    if not only_one("--restarted" in sys.argv):
+        return 0
+    HOME.mkdir(parents=True, exist_ok=True)
+    if sys.stdout is None or FROZEN:                # no console window, so log to a file
+        sys.stdout = sys.stderr = open(HOME / "jarvis.log", "w", encoding="utf-8", buffering=1)
+    cfg = settings()
+    autostart(bool(cfg["autostart"]))
+    seed()
+    try:
+        update(cfg)
+    except Exception as exc:
+        print(f"update skipped: {exc}")
+    if FROZEN:
+        os.environ["JARVIS_LAUNCHER"] = sys.executable
+    sys.path.insert(0, str(CODE))
+    args = ["--no-server", "--url", cfg["server_url"]] if cfg["server_url"] else []
+    try:
+        from jarvis_cat.app import main as run
+        return run(args)
+    except Exception:
+        traceback.print_exc()
+        if PREV.exists():                           # bad update: roll back, and do not fetch it again
+            if SHA.exists():
+                SHA.replace(BAD)
+            shutil.rmtree(CODE, ignore_errors=True)
+            PREV.rename(CODE)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
