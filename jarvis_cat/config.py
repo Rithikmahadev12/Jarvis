@@ -23,6 +23,8 @@ DEFAULTS: dict = {
         "cooldown": 1.5,      # dead time after a successful double clap
     },
     "mic_device": None,       # sounddevice index or name; None = system default
+    "look": "hidden",         # "hidden" = no cat, just Jarvis; "cat" = the desktop cat
+    "wake_word": {"enabled": True, "threshold": 0.5},   # "hey jarvis"
     "tap_ms": 350,            # release before this = tap (teleport)
     "hold_ms": 1400,          # keep holding this long = shut down
     "proactive": {
@@ -97,3 +99,13 @@ def load() -> dict:
     cfg["user"] = cfg["user"].strip().lower()
     cfg["server_url"] = cfg["server_url"].rstrip("/")
     return cfg
+
+
+def save_look(look: str) -> None:
+    """Remember cat or no cat for next launch, keeping every other setting."""
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+        data["look"] = look
+        CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass              # a broken settings file is left alone
