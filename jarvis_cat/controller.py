@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, guard, hands, ideas, jobs, sysinfo, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, sysinfo, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -23,6 +23,22 @@ from .overlay import OverlayManager
 from .pet import PetWindow
 from .ui import Bubble, Card, CommandBar
 from .watcher import ScreenWatcher
+
+_LOOK = re.compile(
+    r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:please )?(show|bring back|summon|hide|get rid of|turn on|turn off|"
+    r"enable|disable)(?: me)?(?: the| your)? cat(?: mode)?(?: please)?[.!]?$", re.I)
+
+
+def look_command(text: str) -> Optional[bool]:
+    """True = show the cat, False = hide it, None = not about the cat."""
+    t = (text or "").strip()
+    if re.match(r"^(?:(?:hey )?jarvis[, ]+)?(?:go into |switch to )?cat mode[.!]?$", t, re.I):
+        return True
+    m = _LOOK.match(t)
+    if not m:
+        return None
+    return m.group(1).lower() in ("show", "bring back", "summon", "turn on", "enable")
+
 
 QUIPS = [
     "tap me to teleport",
@@ -69,6 +85,9 @@ class Controller(QObject):
         self.bridge = Bridge()
         self.pet = PetWindow(cfg["tap_ms"], cfg["hold_ms"])
         self.bubble, self.card = Bubble(), Card()
+        self.ghost = str(cfg.get("look", "hidden")).lower() != "cat"
+        self.pet.set_ghost(self.ghost)
+        self.wake = None
         self.bar = CommandBar(self.title)
         self.listener: Optional[ClapListener] = None
         self.stream: Optional[ApprovalStream] = None
@@ -159,9 +178,16 @@ class Controller(QObject):
                 lambda m: self.bridge.mic_error.emit(m),
                 device=self.cfg["mic_device"], **{k: self.cfg["claps"][k] for k in
                                              ("sensitivity", "min_gap", "max_gap", "cooldown")})
-            self.listener.tap = self.session.feed
+            self.listener.tap = self._mic_tap
             if not self.listener.start():
                 self.listener = None
+            wcfg = self.cfg.get("wake_word") or {}
+            if self.listener and wcfg.get("enabled", True):
+                from .wake import WakeWord
+                wake = WakeWord(self.bridge.double_clap.emit, float(wcfg.get("threshold", 0.5)))
+                if wake.start():
+                    self.wake = wake
+                    print('  wake    : say "hey jarvis"')
         self.watch_timer.start(2000)
         if (self.cfg.get("widgets") or {}).get("restore", True):
             n = self.overlays.restore()
@@ -182,6 +208,36 @@ class Controller(QObject):
         print("  stop    : hold the cat, or Ctrl+C here\n")
         if show_now or not self.listener:
             self.summon()
+
+    def _mic_tap(self, block, now: float) -> None:
+        self.session.feed(block, now)
+        if self.wake and not self.session.active and not self.speaker.speaking:
+            self.wake.feed(block)
+
+    def set_look(self, cat: bool) -> None:
+        """Switch between the cat and plain Jarvis, and remember it."""
+        was_visible = self.pet.isVisible()
+        self.ghost = not cat
+        self.pet.set_ghost(self.ghost)
+        self.cfg["look"] = "cat" if cat else "hidden"
+        config.save_look(self.cfg["look"])
+        if self.ghost:
+            self.quip_timer.stop()
+        elif was_visible:
+            self.pet.summon()
+            self.schedule_quip()
+        else:
+            self.summon()
+        self.reposition()
+
+    def _greet(self) -> None:
+        self.start_conversation()
+        self.speaker.speak(f"Yes, {self.title}?")    # the mic ignores itself while this plays
+
+    def _sleep_ghost(self) -> None:
+        if (self.ghost and self.pet.isVisible() and not self.session.active and not self.current
+                and not self.bar.isVisible() and not self.speaker.speaking):
+            self.hide_cat()
 
     def _boot_server(self) -> None:
         ok, msg = self.server.ensure_running()
@@ -224,6 +280,15 @@ class Controller(QObject):
             return
         self.pet.summon()
         self.watcher.start()
+        if self.ghost:
+            threading.Thread(target=self._load_pending, daemon=True).start()
+            if self.brain_ok:
+                threading.Thread(target=self._report_worker, daemon=True).start()
+            if self.listener:
+                self._greet()
+            else:
+                self.open_bar()
+            return
         self.pet.talk(2.5)
         first = f"Online, {self.title}. Tap to teleport, hold to shut down."
         self.say(first if self.brain_ok or self.brain_msg == "starting"
@@ -251,6 +316,8 @@ class Controller(QObject):
             return
         if not self.pet.isVisible():
             self.summon()
+        elif self.ghost and self.listener and not self.session.active:
+            self._greet()
         elif self.bar.isVisible():
             self.bar.hide()
         else:
@@ -295,7 +362,7 @@ class Controller(QObject):
         self.pet.talk(min(3.0, 0.8 + len(text) / 25))
 
     def schedule_quip(self) -> None:
-        if self.cfg["quips"]:
+        if self.cfg["quips"] and not self.ghost:
             self.quip_timer.start(random.randint(45_000, 110_000))
 
     def quip(self) -> None:
@@ -316,6 +383,13 @@ class Controller(QObject):
         self.bar.activate()
 
     def submit(self, text: str, spoken: bool = False) -> None:
+        look = look_command(text)
+        if look is not None:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self.set_look(look)
+            self.speak("Here's the cat." if look else "Cat hidden.")
+            return
         if voice.is_start_phrase(text):
             self.bar.hide()
             self.start_conversation()
@@ -798,6 +872,8 @@ class Controller(QObject):
         self.say(f"I'm listening, {self.title}. Say \"that's all\" when you're done.", 3800)
 
     def on_voice_end(self, reason: str) -> None:
+        if self.ghost:
+            QTimer.singleShot(8000, self._sleep_ghost)
         if reason == "idle" and self.pet.isVisible():
             self.say("Went quiet. Say \"let's talk\" or clap if you need me.", 4000)
         elif reason == "done":
@@ -876,6 +952,8 @@ class Controller(QObject):
         self.current = None
         if self.queue:
             self.present(self.queue.pop(0), urgent=False)
+        elif self.ghost:
+            QTimer.singleShot(8000, self._sleep_ghost)
 
     def _load_pending(self) -> None:
         try:
