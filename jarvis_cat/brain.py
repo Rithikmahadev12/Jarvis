@@ -179,6 +179,21 @@ class JarvisClient:
         r.raise_for_status()
         return str((r.json().get("message") or {}).get("content") or "")
 
+    def sandbox_chat(self, prompt: str, timeout: float = 90.0) -> str:
+        """One text-only question to the sandbox's unrestricted Ollama. Wakes the sandbox if it is asleep."""
+        session = self.coach_session()
+        if not session.get("ready"):
+            raise RuntimeError("the sandbox is still waking up")
+        url, model = str(session.get("url") or ""), str(session.get("model") or "")
+        if not url or not model:
+            raise RuntimeError("the server did not say which sandbox model to use")
+        body = {"model": model, "stream": False, "keep_alive": -1,
+                "options": {"temperature": 0.2, "num_predict": 900, "num_ctx": 8192},
+                "messages": [{"role": "user", "content": prompt}]}
+        r = requests.post(url.rstrip("/") + "/api/chat", json=body, timeout=timeout)
+        r.raise_for_status()
+        return str((r.json().get("message") or {}).get("content") or "").strip()
+
     def chat(self, message: str, screen: str = "") -> str:
         body = {
             "message": message,

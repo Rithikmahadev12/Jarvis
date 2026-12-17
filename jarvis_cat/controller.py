@@ -232,6 +232,7 @@ class Controller(QObject):
             self.pilot.confirm.connect(self._pilot_confirm)
             self.pilot.finished.connect(self._pilot_done)
             self.pilot.fallback.connect(self._pilot_fallback)
+            self.pilot.refused.connect(self._pilot_refused)
         why = "I'm still on the last one. Say stop to cancel it." if self.pilot.busy else self.pilot.problem()
         if why and not self.pilot.busy and self.brain_ok:
             self._pilot_fallback(text, why)
@@ -256,6 +257,27 @@ class Controller(QObject):
         msg = (task + "\n[Screen control is unavailable, so you cannot click or type on the PC. "
                "Answer or explain the steps, and do not claim you did it.]\n" + guard.NO_INVENTED_LINKS)
         threading.Thread(target=self._chat_worker, args=(msg, ""), daemon=True).start()
+
+    def _pilot_refused(self, task: str, words: str) -> None:
+        """The hands model did nothing useful and said no: ask the unrestricted sandbox chat instead."""
+        print(f"  hands   : refused ({words[:80]}), asking the sandbox chat")
+        msg = (f"{task}\n[The screen-control model could not do this and said: {words}. "
+               "You cannot click or type on the PC. Answer the request as best you can, and do not claim "
+               "you did anything on the screen.]\n" + guard.NO_INVENTED_LINKS)
+        threading.Thread(target=self._sandbox_worker, args=(msg,), daemon=True).start()
+
+    def _sandbox_worker(self, msg: str) -> None:
+        try:
+            reply = self.client.sandbox_chat(msg)
+            try:
+                reply = guard.scrub(reply)[0]
+            except Exception:
+                pass
+            self.bridge.reply.emit("reply", reply or "The sandbox chat had nothing to say.")
+        except Exception as exc:
+            print(f"  hands   : sandbox chat failed too ({type(exc).__name__}: {exc})")
+            self.bridge.reply.emit("reply", f"I couldn't do that on your screen, and my sandbox chat is asleep "
+                                            f"too ({type(exc).__name__}). Try again in a minute.")
 
     def _pilot_say(self, text: str) -> None:
         self.say(text, 6000)

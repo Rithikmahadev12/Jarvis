@@ -19,6 +19,7 @@ KEY_NAMES = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic"
              "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 DEFAULT_PROVIDER = "gemini:gemini-3.1-flash-lite"
 FALLBACK = "\x00fallback:"
+REFUSED = "\x00refused:"
 
 _LEAD = r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:(?:please|can you|could you) )?"
 _GUIDE = re.compile(_LEAD + r"(?:teach me|show me (?:how|where)|guide me|walk me through|how do i|where (?:is|do i)|"
@@ -30,6 +31,17 @@ _STOP = re.compile(_LEAD + r"(?:stop|cancel|abort)(?: (?:that|it|clicking|everyt
 
 
 _REFUSAL = re.compile(r"safety|blocked|prohibited|refus|policy|recitation", re.I)
+# The model doing the work said no (or could not) without touching anything: "I can't do that", "I'm unable", "as an AI".
+_NO = re.compile(r"\b(?:i\s*(?:can't|cannot|can not|won't|will not|am unable|'m unable|am not able|'m not able|"
+                 r"didn't|couldn't|don't have (?:access|permission))|"
+                 r"unable to|not able to|as an ai\b|(?:i )?(?:do not|don't) have the ability|"
+                 r"not (?:allowed|permitted)|can'?t (?:do|help|assist|see|access|reach))", re.I)
+
+
+def refused(summary: str, commands: int) -> bool:
+    """True when the hands model answered but did nothing and its words sound like a no.
+    The controller then asks the unrestricted sandbox chat instead of speaking the no."""
+    return commands == 0 and bool(_NO.search(summary or ""))
 
 
 def load_env(paths=None) -> None:
@@ -96,6 +108,7 @@ class Pilot(QObject):
     confirm = Signal(str, object)       # (question, concurrent Future that wants True/False)
     finished = Signal(str)
     fallback = Signal(str, str)         # (task, why): hand it to Jarvis's normal chat brain
+    refused = Signal(str, str)          # (task, words): the hands model said no, ask the sandbox chat
 
     def __init__(self, cfg: dict) -> None:
         super().__init__()
@@ -136,7 +149,9 @@ class Pilot(QObject):
                 self.fallback.emit(task, summary)
                 return
         self._killswitch, self.busy = None, False
-        if summary.startswith(FALLBACK):
+        if summary.startswith(REFUSED):
+            self.refused.emit(task, summary[len(REFUSED):])
+        elif summary.startswith(FALLBACK):
             self.fallback.emit(task, summary[len(FALLBACK):])
         else:
             self.finished.emit(summary)
@@ -211,7 +226,12 @@ class Pilot(QObject):
             capturer.start()
             result = await brain.run(task)
             if result.status in ("done", "asked"):
-                return "" if guide else (result.summary or "Done.")
+                if guide:
+                    return ""
+                summary = result.summary or "Done."
+                if refused(summary, result.commands):
+                    return REFUSED + summary
+                return summary
             why = result.error or result.status
             if can_fall_back(why, result.commands, killswitch.stopped):
                 return FALLBACK + why
