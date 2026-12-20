@@ -1,0 +1,250 @@
+{
+  "name": "scramjet",
+  "version": 1,
+  "description": "Proxy origin served from Render behind KeyCDN pull zones; goal is to stop Lightspeed reading it as a proxy.",
+  "repo_path": "C:\\Users\\Rithik\\scramjet",
+  "remote": "origin",
+  "branch": "taskmode/auto",
+  "task_prompt": "Make the deployed proxy stop tripping the Lightspeed filter, and prove it with clean test runs.",
+  "brief_approved": false,
+  "dry_first_cycle": true,
+  "scope": [
+    "app/**",
+    "packages/**",
+    "public/**",
+    "index.html",
+    "package.json",
+    "server.mjs",
+    "app.js",
+    "*.json",
+    "*.mjs"
+  ],
+  "freeze": [
+    ".git/**",
+    ".github/workflows/**",
+    "packages/controller/lib/**",
+    "node_modules/**",
+    "**/*.wa*",
+    "**/LICENSE*"
+  ],
+  "verify": {
+    "syntax": [
+      {
+        "glob": "**/*.js",
+        "cmd": "node --check {file}"
+      },
+      {
+        "glob": "**/*.mjs",
+        "cmd": "node --check {file}"
+      }
+    ],
+    "build": [],
+    "smoke": []
+  },
+  "steps": [
+    "plan",
+    "patch",
+    "verify",
+    "audit",
+    "commit",
+    "push",
+    "deploy",
+    "cdn",
+    "test",
+    "triage",
+    "record"
+  ],
+  "adapters": {
+    "vcs": {
+      "kind": "git",
+      "path": "C:\\Users\\Rithik\\scramjet",
+      "branch": "taskmode/auto"
+    },
+    "deploy": {
+      "kind": "render",
+      "needs_cursor": true,
+      "service": "jarvis-os",
+      "live_marker": "your service is live",
+      "fail_marker": "build failed|deploy failed|build cancelled",
+      "timeout_s": 900
+    },
+    "cdn": {
+      "kind": "keycdn",
+      "needs_cursor": true,
+      "origin_url": "https://jarvis-os-48qr.onrender.com",
+      "name_pattern": "jarvisosasf-<6 random>",
+      "settings": {
+        "ignore_cache_control": "off",
+        "strip_cookies": "off",
+        "cache_cookies": "off",
+        "expire_minutes": 0
+      }
+    },
+    "test": {
+      "kind": "browser",
+      "needs_cursor": true,
+      "settle_ms": 2500,
+      "new_tab": true,
+      "wait_selector": "#app, main, body",
+      "credential": {
+        "key": "site_password",
+        "env": "JARVIS_SITE_PASSWORD",
+        "default": "s3f6gs467kf9",
+        "field_selector": "input[type=password]",
+        "submit_selector": "button[type=submit], form button"
+      }
+    },
+    "detect": {
+      "kind": "rules"
+    },
+    "notify": {
+      "kind": "whatsapp"
+    }
+  },
+  "detector": {
+    "block_patterns": [
+      "lightspeed",
+      "lightspeed systems",
+      "lightspeed filter",
+      "blocked by",
+      "has been blocked",
+      "access denied by policy",
+      "is blocked",
+      "content filter",
+      "\\bblocked\\b"
+    ],
+    "hostnames": [
+      "jarvis-os-48qr.onrender.com",
+      "kxcdn.com",
+      "jarvisosasf",
+      "jarviseducation"
+    ],
+    "clean_patterns": [
+      "shell ready",
+      "controller online",
+      "lightspeedclassroom"
+    ],
+    "ignore": [
+      "web.archive.org"
+    ]
+  },
+  "test_url_note": "The live zone hostname is written into state.zone by the cdn step; the test uses that host when present.",
+  "remedies": {
+    "policy_block": {
+      "name": "rotate-signatures",
+      "confidence": "medium",
+      "hypothesis": "a signature list is matching the page: rotating route tokens and the boot hash beats a name list without changing behaviour",
+      "ops": [
+        {
+          "op": "rotate",
+          "file": "index.html",
+          "pattern": "\\b[a-z]{7}\\b(?=[./])",
+          "alphabet": "abcdefghijklmnopqrstuvwxyz",
+          "length": 7,
+          "mirror": [
+            "app.js",
+            "server.mjs"
+          ],
+          "optional": true
+        },
+        {
+          "op": "regex",
+          "file": "package.json",
+          "pattern": "\"version\"\\s*:\\s*\"[^\"]+\"",
+          "replace": "\"version\": \"0.0.1-tm\"",
+          "optional": true
+        },
+        {
+          "op": "write",
+          "file": "app/public/.boot-token",
+          "content": "boot\n"
+        }
+      ]
+    },
+    "origin_403": {
+      "name": "relax-origin",
+      "confidence": "medium",
+      "hypothesis": "the origin is refusing rather than a filter: a header or the proxy route is failing before the page renders",
+      "ops": [
+        {
+          "op": "append",
+          "file": "app/public/.probe",
+          "content": "probe"
+        },
+        {
+          "op": "regex",
+          "file": "package.json",
+          "pattern": "\"version\"\\s*:\\s*\"[^\"]+\"",
+          "replace": "\"version\": \"0.0.1-or\"",
+          "optional": true
+        }
+      ]
+    },
+    "dns_refused": {
+      "name": "rebuild-zone",
+      "confidence": "high",
+      "hypothesis": "the hostname did not resolve: the pull zone or its record is missing, so the next cycle must rebuild it",
+      "ops": [
+        {
+          "op": "write",
+          "file": "app/public/.zone-stamp",
+          "content": "zone\n"
+        }
+      ]
+    },
+    "boot_failure": {
+      "name": "fix-boot",
+      "confidence": "low",
+      "hypothesis": "the page boots then dies: service worker scope or the wasm decode is failing, not the filter",
+      "ops": [
+        {
+          "op": "regex",
+          "file": "app.js",
+          "pattern": "register\\(\\s*(['\"])[^'\"]+\\1",
+          "replace": "register(\"/sw.js\"",
+          "optional": true
+        }
+      ]
+    },
+    "unknown": {
+      "name": "stamp-only",
+      "confidence": "low",
+      "hypothesis": "no rule matched: cheapest safe move is a fresh stamp and another look",
+      "ops": [
+        {
+          "op": "regex",
+          "file": "package.json",
+          "pattern": "\"version\"\\s*:\\s*\"[^\"]+\"",
+          "replace": "\"version\": \"0.0.1-un\"",
+          "optional": true
+        }
+      ]
+    },
+    "*": {
+      "name": "stamp-only",
+      "confidence": "low",
+      "hypothesis": "fallback: stamp and retest",
+      "ops": []
+    }
+  },
+  "caps": {
+    "cycles": 6,
+    "minutes": 90,
+    "clean_target": 6
+  },
+  "notify": {
+    "channel": "callmebot",
+    "events": [
+      "blocked",
+      "cause_confirmed",
+      "done",
+      "capped"
+    ],
+    "to": ""
+  },
+  "hold": {
+    "enabled": true,
+    "idle_resume_s": 60,
+    "lockout_ms": 400
+  }
+}

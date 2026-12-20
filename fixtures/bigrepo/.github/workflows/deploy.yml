@@ -1,0 +1,7 @@
+name: deploy
+on: push
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build failed

@@ -1,0 +1,55 @@
+{
+  "name": "sandbox-static",
+  "version": 1,
+  "description": "Throwaway second project: a static page, no CDN, no credential, no deploy. Exists to prove the engine is not scramjet-shaped.",
+  "repo_path": "C:\\Users\\Rithik\\jarvis-sandbox",
+  "branch": "taskmode/auto",
+  "task_prompt": "Stamp the static page each cycle and prove the pipeline runs end to end without any CDN or credential.",
+  "brief_approved": false,
+  "dry_first_cycle": true,
+
+  "scope": ["**"],
+  "freeze": [".git/**", "**/*.png"],
+
+  "verify": {
+    "syntax": [{ "glob": "**/*.js", "cmd": "node --check {file}" }],
+    "build": [],
+    "smoke": []
+  },
+
+  "steps": ["plan", "patch", "verify", "audit", "commit", "push", "test", "triage", "record"],
+
+  "adapters": {
+    "vcs": { "kind": "git" },
+    "deploy": { "kind": "noop" },
+    "test": { "kind": "noop" },
+    "detect": { "kind": "rules" },
+    "notify": { "kind": "noop" }
+  },
+
+  "detector": {
+    "block_patterns": ["blocked"],
+    "hostnames": [],
+    "clean_patterns": []
+  },
+
+  "remedies": {
+    "stamp": {
+      "name": "stamp-only",
+      "confidence": "high",
+      "hypothesis": "nothing to route around here; the run should complete on the stamp alone",
+      "ops": [{ "op": "append", "file": "index.html", "content": "<!-- tm -->", "optional": false }]
+    },
+    "*": {
+      "name": "stamp-only",
+      "confidence": "low",
+      "hypothesis": "fallback",
+      "ops": []
+    }
+  },
+
+  "caps": { "cycles": 1, "minutes": 10, "clean_target": 1 },
+
+  "notify": { "channel": "off", "events": ["done"] },
+  "hold": { "enabled": false }
+}
