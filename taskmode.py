@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -44,6 +45,19 @@ STATES = {
     "held", "capped", "done", "failed", "aborted", "awaiting_operator",
 }
 RUNNING = {"running", "surveying", "ready"}
+
+SET_PASSWORD_RE = re.compile(
+    r"(?:site\s+)?pass(?:word)?\s*(?:is|:|=|which\s+is)\s+([A-Za-z0-9_!@#$%^&*.\-]{4,})",
+    re.I,
+)
+
+
+def password_from(text: str) -> str:
+    """Pull the target site's password out of the spoken instruction."""
+    if not text:
+        return ""
+    hit = SET_PASSWORD_RE.search(text)
+    return hit.group(1) if hit else ""
 
 
 class Stop(Exception):
@@ -492,9 +506,11 @@ class Engine:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taskmode")
-    ap.add_argument("command", choices=["run", "resume", "status", "approve-brief", "abort"])
+    ap.add_argument("command", choices=["run", "resume", "status", "approve-brief", "abort", "set-password", "notify-probe"])
     ap.add_argument("--profile", default=str(ROOT / "profiles" / "scramjet" / "profile.json"))
     ap.add_argument("--repo", default=None, help="override repo_path (used by the sandbox test)")
+    ap.add_argument("--task", default="", help="the instruction as spoken; a password in it is picked up")
+    ap.add_argument("--password", default="", help="the target site password, stored for this profile")
     args = ap.parse_args(argv)
 
     profile_path = Path(args.profile).resolve()
@@ -517,12 +533,27 @@ def main(argv=None):
     if args.command == "status":
         engine.status()
         return 0
+    if args.command == "set-password":
+        engine.state["site_password"] = args.password
+        engine.state["site_password_source"] = "cli"
+        engine.save()
+        print("password stored" if args.password else "password cleared")
+        return 0
+    if args.command == "notify-probe":
+        print(engine.ctx.notifier.probe())
+        return 0
     if args.command == "abort":
         engine.state["state"] = "aborted"
         engine.save()
         print("aborted")
         return 0
     if args.command in ("run", "resume"):
+        secret = args.password or password_from(args.task) or password_from(engine.profile.get("task_prompt", ""))
+        if secret:
+            engine.state["site_password"] = secret
+            engine.state["site_password_source"] = "cli" if args.password else "task"
+            engine.save()
+            print(f"site password taken from {'the command line' if args.password else 'the task text'}")
         engine.start()
         return 0
     return 0

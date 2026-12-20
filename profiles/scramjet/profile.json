@@ -88,10 +88,9 @@
       "wait_selector": "#app, main, body",
       "credential": {
         "key": "site_password",
-        "env": "JARVIS_SITE_PASSWORD",
-        "default": "s3f6gs467kf9",
         "field_selector": "input[type=password]",
-        "submit_selector": "button[type=submit], form button"
+        "submit_selector": "button[type=submit], form button",
+        "value": "s3f6gs467kf9"
       }
     },
     "detect": {
@@ -233,7 +232,7 @@
     "clean_target": 6
   },
   "notify": {
-    "channel": "callmebot",
+    "channel": "repo",
     "events": [
       "blocked",
       "cause_confirmed",

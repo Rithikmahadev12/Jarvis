@@ -364,6 +364,39 @@ def t_syntax():
     return not bad, f"{len(files)} py + 1 js" if not bad else " | ".join(bad[:4])
 
 
+# ----------------------------------------------------------- password + notify
+
+
+@check("a spoken password beats the profile and the file")
+def t_password_sources():
+    from adapters.test import resolve_credential
+    from taskmode import password_from
+
+    cred = {"value": "fromprofile"}
+    assert resolve_credential(cred, {"site_password": "spoken"}) == ("spoken", "task")
+    assert resolve_credential(cred, {}) == ("fromprofile", "profile")
+    assert resolve_credential({}, {}) == ("", "none")
+    assert password_from("put the site password when it asks which is s3f6gs467kf9") == "s3f6gs467kf9"
+    assert password_from("the site password is abc12345 ok") == "abc12345"
+    assert password_from("no secret here") == ""
+
+
+@check("notify finds an existing sender instead of inventing one")
+def t_notify_discovery():
+    from adapters import notify as n
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "server.js").write_text("app.post('/api/text', h)\n")
+        (root / "wa_tools.py").write_text("def send_whatsapp(text):\n    return True\n")
+        found = n.discover(root)
+        assert found["python"]["func"] == "send_whatsapp", found
+        assert found["route"]["path"] == "/api/text", found
+        assert found["python"] is None or "wa_tools" in found["python"]["file"]
+        empty = n.discover(root / "nope")
+        assert empty["python"] is None and empty["scanned"] == 0
+
+
 def main(only=None):
     tests = [t_syntax, t_schema_reject, t_schema_accept, t_survey_caps, t_guard, t_guard_raises,
              t_detect, t_hold_quiet, t_hold_trip, t_hold_waits, t_overlay, t_brief_gate,

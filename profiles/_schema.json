@@ -170,7 +170,7 @@
       "required": ["channel", "events"],
       "additionalProperties": true,
       "properties": {
-        "channel": { "enum": ["callmebot", "twilio", "off"] },
+        "channel": { "enum": ["repo", "auto", "callmebot", "twilio", "waha", "ultramsg", "greenapi", "meta", "off"] },
         "events": {
           "type": "array",
           "minItems": 1,

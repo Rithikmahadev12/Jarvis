@@ -21,6 +21,11 @@ def main(path: str) -> int:
           f"{len(profile['scope'])} scope globs, {len(profile['freeze'])} frozen")
     print(f"   caps: {profile['caps']['cycles']} cycles / {profile['caps']['minutes']} min / "
           f"{profile['caps']['clean_target']} clean wanted")
+    cred = ((profile["adapters"].get("test") or {}).get("credential")) or {}
+    if cred:
+        print(f"   password: {len(cred.get('value') or '')} chars in the profile, or spoken with the task")
+    if (profile.get("notify") or {}).get("channel", "repo") in ("repo", "auto"):
+        print("   notify: repo channel — run `taskmode notify-probe` before the first run")
     for stage, cfg in profile["adapters"].items():
         if cfg.get("kind") == "noop":
             print(f"   note: {stage} is a noop")

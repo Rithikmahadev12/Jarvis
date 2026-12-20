@@ -16,16 +16,29 @@ If it exports a router instead, mount it the same way on that router.
 
 ## Environment (Render → Environment)
 
+Only needed if you have no sender of your own. Task mode looks for one first:
+an explicit `module`/`func` in the profile, then a `send_whatsapp()`-style
+function in the tree, then a route the server already exposes, then a provider
+whose env keys are present. `channel: "repo"` is the default and sends nothing
+you have not already got.
+
 | var | value |
 | --- | --- |
-| `NOTIFY_CHANNEL` | `callmebot` (default) or `twilio` |
-| `CALLMEBOT_KEY` | your CallMeBot API key |
-| `JARVIS_WHATSAPP_TO` | your number, `447...` style, country code, no `+`, no spaces |
-| `TWILIO_SID` / `TWILIO_TOKEN` / `TWILIO_FROM` | only if you switch to Twilio |
+| `JARVIS_WHATSAPP_TO` | your number, country code, no `+`, no spaces (or put it in the profile as `notify.to`) |
 
-CallMeBot setup is one message: you send `allow` to +34 621 27 21 81 from your
-number and it replies with a key. It is free and it is rate-limited, which is fine
-for four events.
+Explicit channels, if you would rather not reuse a sender:
+
+| channel | vars |
+| --- | --- |
+| `callmebot` | `CALLMEBOT_KEY` — free, one `allow` message to +34 621 27 21 81 from your number |
+| `twilio` | `TWILIO_SID` / `TWILIO_TOKEN` / `TWILIO_FROM` |
+| `waha` / `ultramsg` / `greenapi` / `meta` | the provider's own keys |
+
+Check what it would use, without sending anything:
+
+```powershell
+python taskmode.py --profile profiles\scramjet\profile.json notify-probe
+```
 
 ## Check it
 
@@ -33,6 +46,5 @@ for four events.
 curl.exe https://jarvis-os-48qr.onrender.com/api/notify/health
 ```
 
-`{"ok":true,"hasKey":true,"hasTo":true}` means it is wired. If the route is not
-mounted, the exe falls back to talking to CallMeBot directly with `CALLMEBOT_KEY`
-and `JARVIS_WHATSAPP_TO` from its own environment — same messages, token on disk.
+`{"ok":true,"hasKey":true,"hasTo":true}` means it is wired. With no sender found anywhere it reports that once and the loop carries on —
+the feed is a convenience, not a dependency.

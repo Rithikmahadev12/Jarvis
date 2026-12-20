@@ -17,13 +17,24 @@ import time
 from .base import Adapter, failed, needs_human, ok, register, skipped
 
 
-def resolve_credential(cred_cfg: dict) -> str:
+def resolve_credential(cred_cfg: dict, state: dict | None = None) -> tuple[str, str]:
+    """Return (secret, source).
+
+    The password belongs to the target site, not to Jarvis, so it lives in the
+    profile and can be spoken with the task. A password given now beats the file;
+    the env var is the last resort, for anyone who wants it out of the tree.
+    """
     if not cred_cfg:
-        return ""
-    env = cred_cfg.get("env")
-    if env and os.environ.get(env):
-        return os.environ[env]
-    return cred_cfg.get("default", "")
+        return "", "none"
+    seen = (
+        ("task", (state or {}).get("site_password")),
+        ("profile", cred_cfg.get("value")),
+        ("env", os.environ.get(cred_cfg.get("env") or "SITE_PASSWORD", "")),
+    )
+    for source, value in seen:
+        if value:
+            return str(value).strip(), source
+    return "", "none"
 
 
 @register("test", "browser")
@@ -50,7 +61,7 @@ class TestBrowser(Adapter):
 
             # Credential gate, when the project has one.
             cred = cfg.get("credential") or (self.ctx.profile.get("test") or {}).get("credential") or {}
-            secret = resolve_credential(cred)
+            secret, cred_source = resolve_credential(cred, self.ctx.state)
             entered = False
             if secret and cred.get("field_selector"):
                 if tab.eval(f"!!document.querySelector({cred['field_selector']!r})"):
@@ -73,6 +84,7 @@ class TestBrowser(Adapter):
             text = tab.inner_text()
             status = self._top_status(tab)
             bundle = self._bundle(cycle, tab, url, text, status, entered)
+            bundle["credential_source"] = cred_source
 
             verdict = self.ctx.detector.classify(text=text, status=status, url=tab.eval("location.href") or url)
             bundle["class"] = verdict["class"]
