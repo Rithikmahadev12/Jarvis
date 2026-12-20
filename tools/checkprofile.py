@@ -33,4 +33,4 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else str(SCHEMA.parent / "scramjet" / "profile.json")))
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else str(SCHEMA)))

@@ -59,7 +59,15 @@ def build(profile: dict, cycle: int, cls: str | None, previous: list[dict]) -> d
 
     ops: list[Op] = []
     for spec in remedy.get("ops", []):
-        ops.append(Op(spec["op"], spec["file"], **{k: v for k, v in spec.items() if k not in ("op", "file")}))
+        args = {k: v for k, v in spec.items() if k not in ("op", "file")}
+        for key, val in list(args.items()):
+            if isinstance(val, str) and "{{" in val:
+                args[key] = (
+                    val.replace("{{token}}", secrets.token_hex(4))
+                    .replace("{{cycle}}", str(cycle))
+                    .replace("{{class}}", cls or "stamp")
+                )
+        ops.append(Op(spec["op"], spec["file"], **args))
 
     # A fresh stamp every cycle, so no two cycles can be served the same bytes.
     if remedy.get("stamp", True):

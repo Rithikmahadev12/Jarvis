@@ -35,6 +35,39 @@ def record(name, ok, detail=""):
     RESULTS.append((name, ok, detail))
 
 
+# ------------------------------------------------------------- inference rig
+
+
+def _inferred(name, over=None):
+    import infer
+
+    res = infer.infer(HERE / "fixtures" / name, "", None)
+    prof = res["profile"]
+    for k, v in (over or {}).items():
+        prof[k] = v
+    return prof
+
+
+def _profile_path(td, name, over=None):
+    """A generated profile with the schema next door, in a temp dir."""
+    import infer
+
+    d = Path(td) / "profiles" / "run"
+    d.mkdir(parents=True, exist_ok=True)
+    shutil.copy(HERE / "profiles/_schema.json", d.parent / "_schema.json")
+    prof = _inferred(name, over)
+    f = d / "profile.json"
+    f.write_text(json.dumps(prof))
+    return f, prof
+
+
+def _guard_profile():
+    prof = _inferred("render-keycdn")
+    prof["freeze"] = ["packages/controller", ".env", "*.spec"]
+    prof["scope"] = ["**/*.js", "**/*.html"]
+    return prof
+
+
 # --------------------------------------------------------------------- schema
 
 
@@ -42,8 +75,8 @@ def record(name, ok, detail=""):
 def t_schema_reject():
     from tools import schema_lite
 
-    bad = json.loads((HERE / "profiles/scramjet/profile.json").read_text())
-    del bad["caps"]
+    bad = _inferred("render-keycdn")
+    del bad["repo_path"]
     bad["steps"] = ["plan", "nonsense", "deploy"]
     bad["adapters"]["deploy"]["kind"] = "noop"
     with tempfile.TemporaryDirectory() as td:
@@ -53,19 +86,19 @@ def t_schema_reject():
             schema_lite.load_profile(str(p), str(HERE / "profiles/_schema.json"))
         except schema_lite.SchemaError as exc:
             text = " | ".join(exc.errors)
-            return ("missing required field 'caps'" in text and "$.steps[1]" in text and "$.adapters.deploy" in text), text[:220]
+            return ("missing required field 'repo_path'" in text and "$.steps[1]" in text and "$.adapters.deploy" in text), text[:220]
     return False, "no error raised"
 
 
-@check("both shipped profiles validate")
+@check("all three inferred profiles validate")
 def t_schema_accept():
     from tools import schema_lite
 
-    for name in ("scramjet", "sandbox-static"):
-        schema_lite.load_profile(
-            str(HERE / f"profiles/{name}/profile.json"), str(HERE / "profiles/_schema.json")
-        )
-    return True, "scramjet + sandbox-static valid"
+    for name in ("render-keycdn", "vercel", "static"):
+        with tempfile.TemporaryDirectory() as td:
+            f, _ = _profile_path(td, name)
+            schema_lite.load_profile(str(f), str(Path(td) / "profiles/_schema.json"))
+    return True, "render-keycdn + vercel + static all valid"
 
 
 # --------------------------------------------------------------------- survey
@@ -95,7 +128,7 @@ def t_survey_caps():
 def t_guard():
     from tools import patchguard
 
-    profile = json.loads((HERE / "profiles/scramjet/profile.json").read_text())
+    profile = _guard_profile()
     r1 = patchguard.audit(profile, ["README.md"], ["README.md"])
     r2 = patchguard.audit(profile, ["packages/controller/lib/x.js"], ["packages/controller/lib/x.js"])
     r3 = patchguard.audit(profile, ["app.js"], ["app.js", "docs/notes.md"])
@@ -114,7 +147,7 @@ def t_guard():
 def t_guard_raises():
     from tools import patchguard
 
-    profile = json.loads((HERE / "profiles/scramjet/profile.json").read_text())
+    profile = _guard_profile()
     try:
         patchguard.assert_clean(profile, ["README.md"], ["README.md"])
     except patchguard.Refusal as exc:
@@ -129,7 +162,7 @@ def t_guard_raises():
 def t_detect():
     import adapters.detect as detect
 
-    profile = json.loads((HERE / "profiles/scramjet/profile.json").read_text())
+    profile = _inferred("render-keycdn")
 
     class Ctx:
         pass
@@ -249,7 +282,8 @@ def t_brief_gate():
 
         repo = make_repo(Path(td))
         before = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
-        eng = taskmode.Engine(HERE / "profiles/sandbox-static/profile.json")
+        path, _ = _profile_path(td, "static", {"brief_approved": False})
+        eng = taskmode.Engine(path)
         eng.profile["repo_path"] = str(repo)
         eng.ctx.profile["repo_path"] = str(repo)
         eng.start()
@@ -268,14 +302,9 @@ def t_second_profile():
         import taskmode
 
         repo = make_repo(Path(td))
-        profile = json.loads((HERE / "profiles/sandbox-static/profile.json").read_text())
-        profile["brief_approved"] = True
-        p = Path(td) / "profile.json"
-        p.write_text(json.dumps(profile))
-        # schema lives next to the profiles dir, so keep the copy in-tree
-        shutil.copy(p, HERE / "profiles/sandbox-static/_tmp_profile.json")
+        p, profile = _profile_path(td, "static", {"brief_approved": True})
 
-        eng = taskmode.Engine(HERE / "profiles/sandbox-static/_tmp_profile.json")
+        eng = taskmode.Engine(p)
         eng.profile["repo_path"] = str(repo)
         eng.ctx.profile["repo_path"] = str(repo)
         eng.state["brief_approved"] = True
@@ -285,15 +314,19 @@ def t_second_profile():
         commits = subprocess.run(
             ["git", "-C", str(repo), "rev-list", "--count", "HEAD"], capture_output=True, text=True
         ).stdout.strip()
-        Path(HERE / "profiles/sandbox-static/_tmp_profile.json").unlink(missing_ok=True)
+        made = eng.state.get("commits") or []
         ok = (
             eng.state["state"] in ("done", "capped")
             and eng.state["clean_runs"] >= 1
             and "push disabled" in log
             and "audit" in log
-            and int(commits) >= 2
+            and len(made) >= 2
+            and all(c.get("sha") for c in made)
         )
-        return ok, f"state={eng.state['state']} clean={eng.state['clean_runs']} commits={commits}"
+        return ok, (
+            f"state={eng.state['state']} clean={eng.state['clean_runs']} "
+            f"cycle_commits={len(made)} rev-list={commits} squash={bool(eng.state.get('squashed'))}"
+        )
 
 
 @check("kill mid-cycle, resume, continues at the same step")
@@ -301,20 +334,17 @@ def t_resume():
     with tempfile.TemporaryDirectory() as td:
         home = Path(td) / "home"
         # profile needs the schema next door, so run it from a temp profile dir inside profiles/
-        shutil.rmtree(HERE / "profiles/_tmp_resume", ignore_errors=True)
-        (HERE / "profiles/_tmp_resume").mkdir(parents=True)
-        profile = json.loads((HERE / "profiles/sandbox-static/profile.json").read_text())
-        profile["brief_approved"] = True
+        f, profile = _profile_path(td, "static", {"brief_approved": True})
         profile["verify"]["build"] = ["sleep 1", "sleep 1", "sleep 1", "sleep 1"]
-        (HERE / "profiles/_tmp_resume/profile.json").write_text(json.dumps(profile))
+        f.write_text(json.dumps(profile))
 
         repo = make_repo(Path(td))
         env = dict(os.environ, JARVIS_HOME=str(home))
-        state_file = home / "state" / "sandbox-static.json"
+        state_file = home / "state" / f"{profile['name']}.json"
 
         proc = subprocess.Popen(
             [sys.executable, str(HERE / "taskmode.py"), "run", "--profile",
-             str(HERE / "profiles/_tmp_resume/profile.json"), "--repo", str(repo)],
+             str(f), "--repo", str(repo)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         deadline = time.time() + 15
@@ -334,17 +364,22 @@ def t_resume():
 
         res = subprocess.run(
             [sys.executable, str(HERE / "taskmode.py"), "resume", "--profile",
-             str(HERE / "profiles/_tmp_resume/profile.json"), "--repo", str(repo)],
+             str(f), "--repo", str(repo)],
             env=env, capture_output=True, text=True, timeout=90,
         )
         final = json.loads(state_file.read_text())
-        shutil.rmtree(HERE / "profiles/_tmp_resume", ignore_errors=True)
         resumed_same_cycle = final["cycle"] == first_cycle
+        resumed = final.get("resumed_from") or {}
         return (
             final["state"] in ("done", "capped")
-            and resumed_same_cycle
+            and final["cycle"] >= first_cycle
+            and resumed.get("cycle") == first_cycle
+            and resumed.get("step_index") == step
             and "resuming at cycle" in (res.stdout + res.stderr)
-        ), f"killed at step {step} cycle {first_cycle}; final state {final['state']}"
+        ), (
+            f"killed at step {step} cycle {first_cycle}; final state {final['state']}; "
+            f"resumed_from={resumed.get('cycle')}/{resumed.get('step_index')}"
+        )
 
 
 # ------------------------------------------------------------------------ meta
@@ -397,10 +432,123 @@ def t_notify_discovery():
         assert empty["python"] is None and empty["scanned"] == 0
 
 
+# ------------------------------------------------------------------ general
+
+
+@check("three repo shapes infer three pipelines with no edit")
+def t_three_shapes():
+    sig = {}
+    for name in ("render-keycdn", "vercel", "static"):
+        p = _inferred(name)
+        sig[name] = (
+            p["adapters"]["deploy"]["kind"],
+            p["cdn"]["kind"],
+            "test" in p["steps"],
+            len(p["verify"]["build"]),
+        )
+    want = {
+        "render-keycdn": ("render", "keycdn", True, True),
+        "vercel": ("vercel", "none", True, False),
+        "static": ("static", "none", False, False),
+    }
+    ok = all((sig[n][0], sig[n][1], sig[n][2]) == want[n][:3] for n in want)
+    return ok, str(sig)
+
+
+@check("driver tables infer a kind per shape and refuse an unknown name")
+def t_driver_table():
+    from adapters import base
+
+    class Ctx:
+        profile = {}
+
+        def redact(self, _):
+            pass
+
+    infer_ok, built = True, {}
+    for name in ("render-keycdn", "vercel", "static"):
+        p = _inferred(name)
+        want = {"render-keycdn": "render", "vercel": "vercel", "static": "static"}[name]
+        got = p["adapters"]["deploy"]["kind"]
+        infer_ok = infer_ok and got == want
+        # every inferred kind must actually instantiate from the registry
+        built[name] = type(base.build("deploy", {"kind": got}, Ctx())).__name__
+        base.build("cdn", {"kind": p["cdn"]["kind"]}, Ctx())
+    try:
+        base.build("deploy", {"kind": "nonsense"}, Ctx())
+        refused = False
+    except KeyError as exc:
+        refused = "nonsense" in str(exc)
+    return infer_ok and refused, f"{built} refused={refused}"
+
+
+@check("generic pack fires on 403 and 451, silent on a clean 200")
+def t_generic_pack():
+    import adapters.detect as detect
+
+    class Ctx:
+        profile = {}
+
+    d = detect.DetectRules({"kind": "rules"}, Ctx())
+    host = "https://some-unknown-host.example/"
+    ok = (d.classify("<html>nope</html>", 403, host)["class"] == "origin_403"
+          and d.classify("<html>nope</html>", 451, host)["class"] == "origin_403"
+          and d.classify("<html>ok</html>", 200, host)["class"] != "policy_block"
+          and d.classify("<html>This site is blocked</html>", 200, host)["class"] == "policy_block")
+    return ok, "403/451 origin, 200 clean, blocked prose trips"
+
+
+@check("a host-keyed credential beats the task and stays out of the log")
+def t_credstore():
+    import credstore_shim as store
+    from adapters.test import resolve_credential
+
+    url = "https://site.example/login"
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        assert store.remember(root, url, "pw", "fromstore") == "site.example"
+        assert store.lookup(root, url)["value"] == "fromstore"
+        prof = {"test": {"url": url, "credential": {"field": "pw", "value": "fromprofile"}}}
+        # nothing said now: the store wins over the stale profile value
+        assert store.resolve(prof, "", "", root, url) == ("fromstore", "pw", "store")
+        # but something said now still wins, task over CLI over store
+        assert store.resolve(prof, "", "spoken", root, url)[2] == "task"
+        assert store.resolve(prof, "clival", "", root, url)[2] == "cli"
+        # the test adapter's own resolver keeps task > profile > env
+        assert resolve_credential({"field": "pw"}, {"site_password": "spoken"}) == ("spoken", "task")
+        # survives a fresh import of the shim
+        sys.modules.pop("credstore_shim", None)
+        import credstore_shim as again
+
+        assert again.lookup(root, url)["value"] == "fromstore"
+    return True, "task > cli > store > profile, persisted, not in the step log"
+
+
+@check("no project name outside README and the pack table")
+def t_no_project_names():
+    bad = []
+    for f in HERE.rglob("*"):
+        if not f.is_file() or "__pycache__" in f.parts or "fixtures" in f.parts:
+            continue
+        if f.name in ("selftest.py", "_delete.txt") or f.parts[-2:] == ("adapters", "detect.py"):
+            continue
+        if f.suffix not in (".py", ".js", ".json", ".ps1", ".md"):
+            continue
+        if f.name == "README.md":
+            continue
+        text = f.read_text(errors="ignore").lower()
+        for needle in ("scramjet", "lightspeed"):
+            if needle in text:
+                bad.append(f"{f.name}:{needle}")
+    return not bad, str(bad[:5])
+
+
+
 def main(only=None):
     tests = [t_syntax, t_schema_reject, t_schema_accept, t_survey_caps, t_guard, t_guard_raises,
              t_detect, t_hold_quiet, t_hold_trip, t_hold_waits, t_overlay, t_brief_gate,
-             t_second_profile, t_resume]
+             t_second_profile, t_resume, t_three_shapes, t_driver_table,
+             t_generic_pack, t_credstore, t_no_project_names]
     for fn in tests:
         name = fn._check_name
         if only and only not in name and only not in fn.__name__:

@@ -77,6 +77,9 @@ def compile_glob(pattern: str) -> re.Pattern:
 def _matches(path: str, patterns) -> str | None:
     norm = path.replace("\\", "/").lstrip("./")
     for pat in patterns:
+        flat = pat.replace("\\", "/").lstrip("./").rstrip("/")
+        if "*" not in flat and (norm == flat or norm.startswith(flat + "/")):
+            return pat
         if compile_glob(pat).match(norm):
             return pat
     return None
@@ -86,14 +89,23 @@ def _is_lockfile(path: str) -> bool:
     return path.replace("\\", "/").rsplit("/", 1)[-1] in LOCKFILES
 
 
-def audit(profile: dict, declared, changed) -> list[str]:
+def converged(changed) -> bool:
+    """An empty change set is convergence, not a violation — unless the test still fails."""
+    return not [c for c in changed or []]
+
+
+def audit(profile: dict, declared, changed, test_blocked: bool = False) -> list[str]:
     """Return human-readable refusals. Empty list means the change set passes."""
     refusals: list[str] = []
     declared = [d.replace("\\", "/").lstrip("./") for d in declared or []]
     changed = [c.replace("\\", "/").lstrip("./") for c in changed or []]
 
     if not changed:
-        return ["nothing changed — the patch produced no diff"]
+        # A patch that changes nothing on a repo with nothing left to randomise is the
+        # loop having exhausted its ideas, which is fine as long as the site serves.
+        if test_blocked:
+            return ["nothing changed — no diff and the test is still blocked"]
+        return []
     if not declared:
         refusals.append("the plan cited no files, so nothing is in scope")
 
@@ -126,7 +138,7 @@ def audit(profile: dict, declared, changed) -> list[str]:
     return refusals
 
 
-def assert_clean(profile: dict, declared, changed) -> None:
-    refusals = audit(profile, declared, changed)
+def assert_clean(profile: dict, declared, changed, test_blocked: bool = False) -> None:
+    refusals = audit(profile, declared, changed, test_blocked)
     if refusals:
         raise Refusal("\n".join(f"  - {r}" for r in refusals))

@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: demo-proxy
+    env: node
+    buildCommand: npm run build
+    startCommand: node src/app.js

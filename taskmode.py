@@ -1,6 +1,6 @@
 """Task mode: a profile-driven pipeline engine.
 
-Nothing in here knows what scramjet, Render or KeyCDN are. The pipeline is a step
+Nothing in here knows a project, a host or a provider. The pipeline is a step
 list read out of a profile; the meaning of a step is whatever adapter the profile
 binds to it.
 
@@ -201,6 +201,19 @@ class Engine:
         rm = survey_mod.survey(repo, out)
         self.state["repo_map"] = str(out / "repo-map.json")
         self.state["brief"] = str(out / "brief.md")
+        if self.profile.get("_generated"):
+            import infer as _infer
+            sidecar = out / "inference.json"
+            data = {}
+            if sidecar.exists():
+                try:
+                    data = json.loads(sidecar.read_text())
+                except Exception:
+                    data = {}
+            (out / "brief.md").parent.mkdir(parents=True, exist_ok=True)
+            (out / "brief.md").write_text(_infer.brief_markdown(
+                {"profile": self.profile, "evidence": data.get("evidence", []),
+                 "questions": data.get("questions", [])}, self.state.get("frozen_extra") or ()))
         self.save()
 
         if not self.state.get("brief_approved"):
@@ -236,6 +249,14 @@ class Engine:
             self.log(f"nothing to resume (state {self.state['state']})")
             return
         self.log(f"resuming at cycle {self.state['cycle']} step {self.state['step_index']}")
+        print(f"resuming at cycle {self.state['cycle']} step {self.state['step_index']}")
+        # Durable evidence of the resume point: a killed run that quietly replays
+        # from step 0 looks identical to a resume unless this is written down.
+        self.state["resumed_from"] = {
+            "cycle": self.state["cycle"],
+            "step_index": self.state["step_index"],
+            "at": now(),
+        }
         self.state["resuming_cycle"] = self.state["cycle"]
         self.state["state"] = "running"
         self.save()
@@ -342,6 +363,14 @@ class Engine:
                 self.log(f"  {line}")
             return None
 
+        if step == "survey":
+            if not self.state.get("repo_map"):
+                from tools import survey as survey_tool
+
+                self.state["repo_map"] = survey_tool.build(self.profile["repo_path"], self.log)
+                self.save()
+            return None
+
         if step == "verify":
             verify = self.profile.get("verify") or {}
             res = vcs.syntax_gate(verify.get("syntax"))
@@ -357,13 +386,30 @@ class Engine:
 
         if step == "audit":
             changed = vcs.changed()
-            self.log(f"changed: {len(changed)} file(s)")
-            patchguard.assert_clean(self.profile, plan["declared"], changed)
+            if patchguard.converged(changed):
+                self.log("no diff — converged (nothing left to randomise)")
+            else:
+                self.log(f"changed: {len(changed)} file(s)")
+            patchguard.assert_clean(
+                self.profile, plan["declared"], changed,
+                test_blocked=self.state.get("last_test_blocked", False),
+            )
             return None
 
         if step == "commit":
-            vcs.collect(plan["declared"])
-            return vcs.commit(f"taskmode c{cycle}: {plan['remedy']} — {plan['hypothesis'][:90]}")
+            staged = vcs.collect(plan["declared"])
+            if not (staged.data or {}).get("staged"):
+                self.log("  nothing staged — no commit this cycle")
+                return None
+            res = vcs.commit(f"taskmode c{cycle}: {plan['remedy']} — {plan['hypothesis'][:90]}")
+            if res.ok:
+                # Counted here, not by rev-list afterwards: finish() squashes the
+                # cycle commits into one, so history can never prove the work landed.
+                self.state.setdefault("commits", []).append(
+                    {"cycle": cycle, "sha": (res.data or {}).get("sha", ""), "at": now()}
+                )
+                self.save()
+            return res
 
         if step == "push":
             if not self.state.get("push_enabled"):
@@ -390,7 +436,13 @@ class Engine:
             return probe if not probe.ok else res
 
         if step == "test":
-            return self.ctx.adapter("test").run(cycle)
+            res = self.ctx.adapter("test").run(cycle)
+            # A skipped test still proves nothing; only a real failure counts as blocked.
+            self.state["last_test_blocked"] = bool(
+                res is not None and not res.ok and res.status != adapters.Status.SKIPPED
+            )
+            self.save()
+            return res
 
         if step == "triage":
             return None
@@ -475,8 +527,22 @@ class Engine:
         try:
             vcs = self.ctx.adapter("vcs")
             base = self.state.get("base_sha")
-            if base and hasattr(vcs, "repo"):
-                vcs.repo().squash_since(base, f"taskmode: {self.profile['name']} undetected after {self.state['clean_runs']} runs")
+            made = self.state.get("commits") or []
+            if not base or not hasattr(vcs, "repo"):
+                self.log(f"squash skipped: no base commit recorded ({len(made)} cycle commit(s))")
+            elif len(made) < 2:
+                self.log(f"squash skipped: only {len(made)} cycle commit(s), nothing to fold")
+            else:
+                before = vcs.repo().head()
+                vcs.repo().squash_since(
+                    base,
+                    f"taskmode: {self.profile['name']} undetected after {self.state['clean_runs']} runs",
+                )
+                if vcs.repo().head() == before:
+                    self.log("squash left HEAD where it was — check the branch")
+                else:
+                    self.state["squashed"] = {"commits": len(made), "base": base, "at": now()}
+                    self.save()
                 vcs.push(force_lease=True)
         except Exception as exc:  # noqa: BLE001
             self.log(f"squash skipped: {exc}")
@@ -507,11 +573,35 @@ class Engine:
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="taskmode")
     ap.add_argument("command", choices=["run", "resume", "status", "approve-brief", "abort", "set-password", "notify-probe"])
-    ap.add_argument("--profile", default=str(ROOT / "profiles" / "scramjet" / "profile.json"))
+    ap.add_argument("--profile", default=None, help="a run profile; omit to infer one from --task and --repo")
     ap.add_argument("--repo", default=None, help="override repo_path (used by the sandbox test)")
     ap.add_argument("--task", default="", help="the instruction as spoken; a password in it is picked up")
-    ap.add_argument("--password", default="", help="the target site password, stored for this profile")
+    ap.add_argument("--password", default="", help="the site password for this run; remembered per host")
     args = ap.parse_args(argv)
+
+    if not args.profile:
+        repo = args.repo or _repo_from(args.task)
+        if not repo:
+            print("no --repo, and no path in --task — nothing to infer from")
+            return 2
+        import infer as _infer
+        result = _infer.infer(repo, args.task)
+        run_dir = ROOT / ".jarvis" / "run" / result["profile"]["slug"]
+        args.profile = str(_infer.write_run_profile(result, run_dir))
+        (run_dir / "inference.json").write_text(
+            json.dumps({"evidence": result["evidence"], "questions": result["questions"]}, indent=2))
+        print(f"inferred pipeline for {repo} — {len(result['questions'])} open question(s)")
+        for line in result["evidence"]:
+            print("  " + line)
+        for q in result["questions"]:
+            print("  ? " + q)
+        print(f"\nprofile: {args.profile}")
+        if result["questions"]:
+            print("nothing patched yet. Answer those, or edit the profile, then approve the brief.")
+
+    if args.password:
+        import credstore_shim as _cs
+        _cs.remember(args.profile, args.password)
 
     profile_path = Path(args.profile).resolve()
     if not profile_path.exists():
@@ -561,3 +651,31 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+PASS_RX = re.compile(r"(?:site\s+)?password\s*(?:is|:|=)\s*([A-Za-z0-9!@#$%^&*_\-.]{4,})", re.I)
+
+
+def _repo_from(task: str) -> str:
+    hit = re.search(r"\b([A-Za-z]:\\[^\s,;)]+)", task or "")
+    return hit.group(1).rstrip(".") if hit else ""
+
+
+def _apply_credential(profile_path: str, cli_value: str, task: str) -> None:
+    """task > CLI > store > profile, then write the winner back into the run profile."""
+    import credstore_shim as cs
+    prof = json.loads(pathlib.Path(profile_path).read_text(encoding="utf-8"))
+    url = (prof.get("test") or {}).get("url") or ""
+    said = (PASS_RX.search(task or "") or [None, ""])
+    task_value = said.group(1) if hasattr(said, "group") else ""
+    value, field, source = cs.resolve(prof, cli_value, task_value, str(ROOT), url)
+    if not value:
+        return
+    if source in ("task", "cli"):
+        cs.remember(str(ROOT), url, field, value)
+    prof.setdefault("test", {}).setdefault("credential", {})
+    prof["test"]["credential"].update({"value": value, "source": source})
+    if field:
+        prof["test"]["credential"]["field"] = field
+    pathlib.Path(profile_path).write_text(json.dumps(prof, indent=2), encoding="utf-8")
+    print(f"credential: from {source}")

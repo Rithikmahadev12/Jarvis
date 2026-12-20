@@ -103,7 +103,7 @@ RISK_RULES = [
 _IMPORT_RE = re.compile(
     r"""(?:^|\n)\s*(?:import\s[^;\n]*?from\s*|import\s*|require\s*\(\s*|from\s+)(['"])([^'"\n]{1,120})\1"""
 )
-_SCRAMJET_ISH = re.compile(r"scramjet|ionjet|wisp|serviceworker|lively|proxy|wasm", re.I)
+_ENGINE_HINTS = re.compile(r"ionjet|wisp|serviceworker|lively|proxy|wasm", re.I)
 
 
 def _read(path: Path, budget_box: dict) -> str:
@@ -199,7 +199,7 @@ def survey(root, out_dir) -> dict:
             f["generated"] = True
         for _, spec in _IMPORT_RE.findall(text):
             imports[spec] += 1
-        for hit in _SCRAMJET_ISH.findall(text):
+        for hit in _ENGINE_HINTS.findall(text):
             fingerprints.append(hit.lower())
 
     deploy_cfg = [f["path"] for f in files if any(f["path"].endswith(d) or f"/{d}/" in f["path"] for d in DEPLOY_FILES)]

@@ -143,7 +143,7 @@ class CdnKeycdn(Adapter):
         if not origin:
             return failed("cdn.origin_url is empty in the profile")
 
-        name = zone_name(self.cfg.get("name_pattern", "zone-<6 random>"))
+        name = zone_name(self.cfg.get("name_pattern", "<slug>-<6 random>"))
         tab = self._tab()
         steps = []
 
@@ -239,6 +239,57 @@ class CdnKeycdn(Adapter):
         if status and int(status) >= 400:
             return failed(f"fresh zone answered {status} on a bare GET", zone=zone)
         return ok(f"fresh zone answered {status or 'ok'} on a bare GET", zone=zone)
+
+
+@register("cdn", "cloudflare")
+class CdnCloudflare(Adapter):
+    """Purge instead of rebuild: a Cloudflare zone keeps its settings across a deploy."""
+
+    needs_cursor = True
+
+    def rebuild(self):
+        from tools import cdp
+
+        if not cdp.is_up():
+            return needs_human("no browser with a debug port — Cloudflare cannot be driven")
+        zone = self.cfg.get("zone") or ""
+        tab = cdp.find_tab_by_url("dash.cloudflare.com") or cdp.open_tab(url="https://dash.cloudflare.com/")
+        tab.navigate("https://dash.cloudflare.com/")
+        time.sleep(3)
+        if "login" in (tab.eval("location.href") or ""):
+            return needs_human("cloudflare session expired — handed back for a login")
+        if zone:
+            tab.eval(
+                "((z) => { const a = [...document.querySelectorAll('a')]"
+                ".find(el => (el.innerText||'').includes(z)); if (a) { a.click(); return 1; } return 0; })"
+                f"({zone!r})"
+            )
+            time.sleep(2)
+        purged = tab.eval(
+            "(() => { const b = [...document.querySelectorAll('button')]"
+            ".find(el => /purge/i.test(el.innerText||'')); if (b) { b.click(); return 1; } return 0; })()"
+        )
+        if not purged:
+            return failed("could not find a purge control on the Cloudflare dashboard")
+        time.sleep(1)
+        tab.eval(
+            "(() => { const b = [...document.querySelectorAll('button')]"
+            ".find(el => /purge everything|confirm/i.test(el.innerText||'')); if (b) { b.click(); return 1; } return 0; })()"
+        )
+        time.sleep(4)
+        return ok(f"purged cache for {zone or 'zone'}", zone=zone, steps=["purge issued"])
+
+    def probe(self, zone):
+        return ok("cloudflare: purge is the check, no fresh zone to probe")
+
+
+@register("cdn", "none")
+class CdnNone(Adapter):
+    def rebuild(self):
+        return skipped("cdn: none")
+
+    def probe(self, zone):
+        return skipped("cdn: none")
 
 
 @register("cdn", "noop")

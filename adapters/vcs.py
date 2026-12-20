@@ -104,7 +104,8 @@ class VcsGit(Adapter):
         g = self.repo()
         if not g.is_repo():
             return failed(f"not a git repo: {g.root}")
-        dirty = g.dirty()
+        # The engine writes its own stamp every cycle; that must not read as a stray edit.
+        dirty = [d for d in g.dirty() if ".deploy-stamp" not in d]
         if dirty:
             return failed(
                 "tree is dirty before the cycle started:\n  "
