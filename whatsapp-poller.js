@@ -1,4 +1,5 @@
 "use strict";
+const POLLER_ID = require('./poller_identity'); // who-am-I register, added by patch-wa-poller
 // ═══════════════════════════════════════════════════════════════
 // J.A.R.V.I.S — WhatsApp Poller  (v6 — generative wit engine)
 //
@@ -86,6 +87,8 @@ const INSTANCE = (() => {
 const instanceTag = () =>
   `[${INSTANCE.where} service=${INSTANCE.service} instance=${INSTANCE.render} commit=${INSTANCE.commit} host=${INSTANCE.host} pid=${INSTANCE.pid} up=${Math.round((Date.now() - PROCESS_START) / 60000)}min]`;
 console.log(`[WA-POLLER] 🪪 This process: ${instanceTag()} started ${INSTANCE.started} (${INSTANCE.platform})`);
+try { POLLER_ID.bootLine().then(function (l) { console.log(l); }).catch(function () {}); } catch (e) {}
+try { POLLER_ID.beat(true).catch(function () {}); setInterval(function () { POLLER_ID.beat().catch(function () {}); }, 30000); } catch (e) {}
 if (INSTANCE.where !== "RENDER") {
   console.warn("[WA-POLLER] ⚠ This process is NOT on Render but has a WhatsApp key. If Render is also running, the two will fight (409).");
 }
@@ -566,6 +569,7 @@ async function pollLoop(account) {
     }
     console.warn(`[WA-POLLER] 🔒 Session held by old process for ${userKey} (probe ${probeAttempt}) — waiting ${PASSIVE_WAIT_MS / 60000} min.`);
     console.warn(`[WA-POLLER] 🔎 probe conflict — me: ${instanceTag()}`);
+    try { POLLER_ID.reportConflict('probe conflict').then(function (ls) { ls.forEach(function (l) { console.warn(l); }); }).catch(function () {}); } catch (e) {}
     await sleep(PASSIVE_WAIT_MS);
   }
 

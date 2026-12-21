@@ -17,6 +17,12 @@ import time
 import traceback
 from pathlib import Path
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
@@ -57,7 +63,7 @@ def _profile_path(td, name, over=None):
     shutil.copy(HERE / "profiles/_schema.json", d.parent / "_schema.json")
     prof = _inferred(name, over)
     f = d / "profile.json"
-    f.write_text(json.dumps(prof))
+    f.write_text(json.dumps(prof), encoding="utf-8")
     return f, prof
 
 
@@ -81,7 +87,7 @@ def t_schema_reject():
     bad["adapters"]["deploy"]["kind"] = "noop"
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "bad.json"
-        p.write_text(json.dumps(bad))
+        p.write_text(json.dumps(bad), encoding="utf-8")
         try:
             schema_lite.load_profile(str(p), str(HERE / "profiles/_schema.json"))
         except schema_lite.SchemaError as exc:
@@ -116,7 +122,7 @@ def t_survey_caps():
         joined = json.dumps(rm)
         for needle in (".github/workflows/deploy.yml", "package-lock.json", "render.yaml"):
             assert needle in joined, f"survey missed {needle}"
-        brief = Path(td, "brief.md").read_text()
+        brief = Path(td, "brief.md").read_text(encoding="utf-8")
         assert "Truncated" in brief and "deploy.yml" in brief
         return True, f"{rm['counts']['files_seen']} files, capped, 3 risk kinds flagged"
 
@@ -171,10 +177,10 @@ def t_detect():
     ctx.profile = profile
     d = detect.DetectRules({"kind": "rules"}, ctx)
 
-    block = Path("fixtures/blocks/lightspeed.html").read_text()
-    zaka = Path("fixtures/blocks/zakaon.html").read_text()
-    dns = Path("fixtures/blocks/dns.html").read_text()
-    clean = Path("fixtures/blocks/clean.html").read_text()
+    block = Path("fixtures/blocks/lightspeed.html").read_text(encoding="utf-8")
+    zaka = Path("fixtures/blocks/zakaon.html").read_text(encoding="utf-8")
+    dns = Path("fixtures/blocks/dns.html").read_text(encoding="utf-8")
+    clean = Path("fixtures/blocks/clean.html").read_text(encoding="utf-8")
 
     a = d.classify(block, 200, "https://jarvisosasf-9k2m4q.kxcdn.com/")
     b = d.classify(zaka, 200, "https://zakaon.top/")
@@ -310,7 +316,7 @@ def t_second_profile():
         eng.state["brief_approved"] = True
         eng.start()
 
-        log = Path(eng.log_file).read_text()
+        log = Path(eng.log_file).read_text(encoding="utf-8")
         commits = subprocess.run(
             ["git", "-C", str(repo), "rev-list", "--count", "HEAD"], capture_output=True, text=True
         ).stdout.strip()
@@ -336,7 +342,7 @@ def t_resume():
         # profile needs the schema next door, so run it from a temp profile dir inside profiles/
         f, profile = _profile_path(td, "static", {"brief_approved": True})
         profile["verify"]["build"] = ["sleep 1", "sleep 1", "sleep 1", "sleep 1"]
-        f.write_text(json.dumps(profile))
+        f.write_text(json.dumps(profile), encoding="utf-8")
 
         repo = make_repo(Path(td))
         env = dict(os.environ, JARVIS_HOME=str(home))
@@ -352,7 +358,7 @@ def t_resume():
         while time.time() < deadline:
             if state_file.exists():
                 try:
-                    step = json.loads(state_file.read_text()).get("step_index", 0)
+                    step = json.loads(state_file.read_text(encoding="utf-8")).get("step_index", 0)
                 except json.JSONDecodeError:
                     step = 0
                 if step >= 2:
@@ -360,14 +366,14 @@ def t_resume():
             time.sleep(0.1)
         proc.kill()
         proc.wait()
-        first_cycle = json.loads(state_file.read_text())["cycle"]
+        first_cycle = json.loads(state_file.read_text(encoding="utf-8"))["cycle"]
 
         res = subprocess.run(
             [sys.executable, str(HERE / "taskmode.py"), "resume", "--profile",
              str(f), "--repo", str(repo)],
             env=env, capture_output=True, text=True, timeout=90,
         )
-        final = json.loads(state_file.read_text())
+        final = json.loads(state_file.read_text(encoding="utf-8"))
         resumed_same_cycle = final["cycle"] == first_cycle
         resumed = final.get("resumed_from") or {}
         return (
@@ -422,8 +428,8 @@ def t_notify_discovery():
 
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        (root / "server.js").write_text("app.post('/api/text', h)\n")
-        (root / "wa_tools.py").write_text("def send_whatsapp(text):\n    return True\n")
+        (root / "server.js").write_text("app.post('/api/text', h)\n", encoding="utf-8")
+        (root / "wa_tools.py").write_text("def send_whatsapp(text):\n    return True\n", encoding="utf-8")
         found = n.discover(root)
         assert found["python"]["func"] == "send_whatsapp", found
         assert found["route"]["path"] == "/api/text", found
@@ -524,6 +530,44 @@ def t_credstore():
     return True, "task > cli > store > profile, persisted, not in the step log"
 
 
+@check("printed output stays ASCII on a cp1252 console")
+def t_cp1252():
+    """A glyph the console cannot encode must never be able to kill a run."""
+    bad = []
+    for f in HERE.rglob("*.py"):
+        if "__pycache__" in f.parts or "fixtures" in f.parts:
+            continue
+        text = f.read_text(encoding="utf-8")
+        odd = sorted({c for c in text if ord(c) > 127})
+        if odd:
+            bad.append(f"{f.name}:{''.join(odd)}")
+    # no read_text/write_text without an explicit encoding: on Windows the
+    # default is cp1252 and that is what crashed at position 195.
+    import re as _re
+
+    for f in HERE.rglob("*.py"):
+        if "__pycache__" in f.parts or "fixtures" in f.parts:
+            continue
+        for i, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+            if _re.search(r"\.(write_text|read_text)\(", line) and "encoding" not in line:
+                bad.append(f"{f.name}:{i} bare read_text/write_text")
+
+    script = (
+        "import sys, json;"
+        f"sys.path.insert(0, r'{HERE}');"
+        "import infer;"
+        f"r = infer.infer(r'{HERE / 'fixtures' / 'render-keycdn'}', 'make it undetectable');"
+        "print(infer.brief_markdown({'profile': r['profile'], 'evidence': r['evidence'],"
+        " 'questions': r['questions']}, []));"
+        "print(''.join(r['evidence']));"
+        "print(json.dumps(r['profile'])[:400])"
+    )
+    env = dict(os.environ, PYTHONIOENCODING="cp1252:strict")
+    res = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=120)
+    if res.returncode != 0:
+        bad.append("cp1252 child failed: " + (res.stderr or "").strip().splitlines()[-1][:120])
+    return not bad, str(bad[:4])
+
 @check("no project name outside README and the pack table")
 def t_no_project_names():
     bad = []
@@ -536,7 +580,7 @@ def t_no_project_names():
             continue
         if f.name == "README.md":
             continue
-        text = f.read_text(errors="ignore").lower()
+        text = f.read_text(encoding="utf-8", errors="ignore").lower()
         for needle in ("scramjet", "lightspeed"):
             if needle in text:
                 bad.append(f"{f.name}:{needle}")
@@ -548,7 +592,7 @@ def main(only=None):
     tests = [t_syntax, t_schema_reject, t_schema_accept, t_survey_caps, t_guard, t_guard_raises,
              t_detect, t_hold_quiet, t_hold_trip, t_hold_waits, t_overlay, t_brief_gate,
              t_second_profile, t_resume, t_three_shapes, t_driver_table,
-             t_generic_pack, t_credstore, t_no_project_names]
+             t_generic_pack, t_credstore, t_cp1252, t_no_project_names]
     for fn in tests:
         name = fn._check_name
         if only and only not in name and only not in fn.__name__:

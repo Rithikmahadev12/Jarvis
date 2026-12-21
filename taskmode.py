@@ -36,6 +36,12 @@ import adapters.notify  # noqa: E402,F401
 from adapters import base as adapters  # noqa: E402  (after the submodules, or it gets rebound)
 from hold import Hold  # noqa: E402
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 HOME = Path(os.environ.get("JARVIS_HOME", Path.home() / ".jarvis"))
 STATE_DIR = HOME / "state"
 RUN_DIR = HOME / "runs"
@@ -207,18 +213,19 @@ class Engine:
             data = {}
             if sidecar.exists():
                 try:
-                    data = json.loads(sidecar.read_text())
+                    data = json.loads(sidecar.read_text(encoding="utf-8"))
                 except Exception:
                     data = {}
             (out / "brief.md").parent.mkdir(parents=True, exist_ok=True)
-            (out / "brief.md").write_text(_infer.brief_markdown(
+            brief_md = _infer.brief_markdown(
                 {"profile": self.profile, "evidence": data.get("evidence", []),
-                 "questions": data.get("questions", [])}, self.state.get("frozen_extra") or ()))
+                 "questions": data.get("questions", [])}, self.state.get("frozen_extra") or ())
+            (out / "brief.md").write_text(brief_md, encoding="utf-8")
         self.save()
 
         if not self.state.get("brief_approved"):
             self.set_state("awaiting_brief")
-            self.log(f"brief written: {out / 'brief.md'} — waiting for a yes")
+            self.log(f"brief written: {out / 'brief.md'} -- waiting for a yes")
             return False
         return True
 
@@ -305,10 +312,12 @@ class Engine:
         self.save()
 
         self.state["step_index"] = 0
+        self.state["touched"] = list(plan.get("declared") or [])
         self.save()
 
+        resuming_here = self.state.get("resuming_cycle") == cycle
         vcs = self.ctx.adapter("vcs")
-        started = vcs.start(cycle)
+        started = vcs.start(cycle, allow=self.state.get("touched") if resuming_here else None)
         if started.status == adapters.Status.FAILED:
             raise Stop(f"cannot start cycle {cycle}: {started.detail}")
         if started.ok and not self.state.get("base_sha"):
@@ -387,7 +396,7 @@ class Engine:
         if step == "audit":
             changed = vcs.changed()
             if patchguard.converged(changed):
-                self.log("no diff — converged (nothing left to randomise)")
+                self.log("no diff -- converged (nothing left to randomise)")
             else:
                 self.log(f"changed: {len(changed)} file(s)")
             patchguard.assert_clean(
@@ -399,9 +408,9 @@ class Engine:
         if step == "commit":
             staged = vcs.collect(plan["declared"])
             if not (staged.data or {}).get("staged"):
-                self.log("  nothing staged — no commit this cycle")
+                self.log("  nothing staged -- no commit this cycle")
                 return None
-            res = vcs.commit(f"taskmode c{cycle}: {plan['remedy']} — {plan['hypothesis'][:90]}")
+            res = vcs.commit(f"taskmode c{cycle}: {plan['remedy']} -- {plan['hypothesis'][:90]}")
             if res.ok:
                 # Counted here, not by rev-list afterwards: finish() squashes the
                 # cycle commits into one, so history can never prove the work landed.
@@ -519,11 +528,11 @@ class Engine:
         self.state["state"] = "awaiting_operator"
         self.state["guard_refusal"] = detail
         self.save()
-        self.notify("blocked", "patchguard refused the change set — needs a decision")
+        self.notify("blocked", "patchguard refused the change set -- needs a decision")
         self.log("waiting for you (resume after fixing | abort)")
 
     def finish(self):
-        self.log("all clean runs hit — squashing and closing out")
+        self.log("all clean runs hit -- squashing and closing out")
         try:
             vcs = self.ctx.adapter("vcs")
             base = self.state.get("base_sha")
@@ -539,7 +548,7 @@ class Engine:
                     f"taskmode: {self.profile['name']} undetected after {self.state['clean_runs']} runs",
                 )
                 if vcs.repo().head() == before:
-                    self.log("squash left HEAD where it was — check the branch")
+                    self.log("squash left HEAD where it was -- check the branch")
                 else:
                     self.state["squashed"] = {"commits": len(made), "base": base, "at": now()}
                     self.save()
@@ -582,15 +591,15 @@ def main(argv=None):
     if not args.profile:
         repo = args.repo or _repo_from(args.task)
         if not repo:
-            print("no --repo, and no path in --task — nothing to infer from")
+            print("no --repo, and no path in --task -- nothing to infer from")
             return 2
         import infer as _infer
         result = _infer.infer(repo, args.task)
         run_dir = ROOT / ".jarvis" / "run" / result["profile"]["slug"]
         args.profile = str(_infer.write_run_profile(result, run_dir))
-        (run_dir / "inference.json").write_text(
-            json.dumps({"evidence": result["evidence"], "questions": result["questions"]}, indent=2))
-        print(f"inferred pipeline for {repo} — {len(result['questions'])} open question(s)")
+        side_text = json.dumps({"evidence": result["evidence"], "questions": result["questions"]}, indent=2)
+        (run_dir / "inference.json").write_text(side_text, encoding="utf-8")
+        print(f"inferred pipeline for {repo} -- {len(result['questions'])} open question(s)")
         for line in result["evidence"]:
             print("  " + line)
         for q in result["questions"]:

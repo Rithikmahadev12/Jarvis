@@ -25,7 +25,7 @@ def main(path: str) -> int:
     if cred:
         print(f"   password: {len(cred.get('value') or '')} chars in the profile, or spoken with the task")
     if (profile.get("notify") or {}).get("channel", "repo") in ("repo", "auto"):
-        print("   notify: repo channel — run `taskmode notify-probe` before the first run")
+        print("   notify: repo channel -- run `taskmode notify-probe` before the first run")
     for stage, cfg in profile["adapters"].items():
         if cfg.get("kind") == "noop":
             print(f"   note: {stage} is a noop")

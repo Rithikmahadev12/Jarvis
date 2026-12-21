@@ -52,7 +52,7 @@ class CdnKeycdn(Adapter):
         tab.navigate("https://www.keycdn.com/zones")
         time.sleep(3)
         if "login" in (tab.eval("location.href") or ""):
-            raise RuntimeError("keycdn session expired — handed back for a login")
+            raise RuntimeError("keycdn session expired -- handed back for a login")
 
     def _rows(self, tab):
         return tab.eval(
@@ -137,7 +137,7 @@ class CdnKeycdn(Adapter):
         from tools import cdp
 
         if not cdp.is_up():
-            return needs_human("no browser with a debug port — KeyCDN cannot be driven")
+            return needs_human("no browser with a debug port -- KeyCDN cannot be driven")
 
         origin = self.cfg.get("origin_url", "")
         if not origin:
@@ -251,13 +251,13 @@ class CdnCloudflare(Adapter):
         from tools import cdp
 
         if not cdp.is_up():
-            return needs_human("no browser with a debug port — Cloudflare cannot be driven")
+            return needs_human("no browser with a debug port -- Cloudflare cannot be driven")
         zone = self.cfg.get("zone") or ""
         tab = cdp.find_tab_by_url("dash.cloudflare.com") or cdp.open_tab(url="https://dash.cloudflare.com/")
         tab.navigate("https://dash.cloudflare.com/")
         time.sleep(3)
         if "login" in (tab.eval("location.href") or ""):
-            return needs_human("cloudflare session expired — handed back for a login")
+            return needs_human("cloudflare session expired -- handed back for a login")
         if zone:
             tab.eval(
                 "((z) => { const a = [...document.querySelectorAll('a')]"

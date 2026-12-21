@@ -55,7 +55,7 @@ def build(profile: dict, cycle: int, cls: str | None, previous: list[dict]) -> d
 
     hypothesis = remedy.get("hypothesis") or f"{cls}: applying {remedy.get('name', 'remedy')}"
     if remedy.get("name") in tried:
-        hypothesis += " (retry — this remedy already ran once)"
+        hypothesis += " (retry -- this remedy already ran once)"
 
     ops: list[Op] = []
     for spec in remedy.get("ops", []):
@@ -167,7 +167,7 @@ def _apply_op(root, op, report):
         return
 
     if kind == "rotate":
-        """Regenerate a path token in place — the workhorse for signature dodging."""
+        """Regenerate a path token in place -- the workhorse for signature dodging."""
         pattern = re.compile(op["pattern"], re.MULTILINE)
         alphabet = op.get("alphabet", "abcdefghijklmnopqrstuvwxyz")
         length = op.get("length", 7)

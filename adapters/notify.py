@@ -7,7 +7,7 @@ route the server already exposes, then a provider whose env keys are already
 present. CallMeBot and Twilio stay as explicit channels, they are just no longer
 the default.
 
-Events: blocked, cause_confirmed, done, capped. Deliberately not "every step" —
+Events: blocked, cause_confirmed, done, capped. Deliberately not "every step" --
 a chat that pings per step gets muted inside an hour.
 """
 

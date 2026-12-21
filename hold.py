@@ -1,6 +1,6 @@
 """Hold mode: you can take the machine at any moment, silently.
 
-The rule is one-way and instant — the human moves the mouse or types, Jarvis
+The rule is one-way and instant -- the human moves the mouse or types, Jarvis
 suspends without asking, and stays out until 60 s of quiet. What it must never do
 is trip on its own synthetic input, which is what the 400 ms lockout is for: any
 event inside that window is attributable to Jarvis and ignored.
@@ -63,7 +63,7 @@ class Hold:
                 self.reason = "you took the mouse" if kind == "move" else "you started typing"
                 self._set_engine_state("held")
                 if self.engine:
-                    self.engine.log(f"held — {self.reason}")
+                    self.engine.log(f"held -- {self.reason}")
                 return "held"
             return None
 
@@ -74,7 +74,7 @@ class Hold:
             self.held = False
             self.last_event_at = 0.0
             if self.engine:
-                self.engine.log(f"resumed — {why}")
+                self.engine.log(f"resumed -- {why}")
             self._set_engine_state("running")
         for hook in self._resume_hooks:
             try:

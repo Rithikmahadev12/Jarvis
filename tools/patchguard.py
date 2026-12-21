@@ -90,7 +90,7 @@ def _is_lockfile(path: str) -> bool:
 
 
 def converged(changed) -> bool:
-    """An empty change set is convergence, not a violation — unless the test still fails."""
+    """An empty change set is convergence, not a violation -- unless the test still fails."""
     return not [c for c in changed or []]
 
 
@@ -104,7 +104,7 @@ def audit(profile: dict, declared, changed, test_blocked: bool = False) -> list[
         # A patch that changes nothing on a repo with nothing left to randomise is the
         # loop having exhausted its ideas, which is fine as long as the site serves.
         if test_blocked:
-            return ["nothing changed — no diff and the test is still blocked"]
+            return ["nothing changed -- no diff and the test is still blocked"]
         return []
     if not declared:
         refusals.append("the plan cited no files, so nothing is in scope")
@@ -114,13 +114,13 @@ def audit(profile: dict, declared, changed, test_blocked: bool = False) -> list[
 
     if len(changed) > MAX_CYCLE_FILES:
         refusals.append(
-            f"{len(changed)} files changed (cap {MAX_CYCLE_FILES}) — the cycle is too wide to review"
+            f"{len(changed)} files changed (cap {MAX_CYCLE_FILES}) -- the cycle is too wide to review"
         )
 
     for path in changed:
         hit = _matches(path, freeze)
         if hit:
-            refusals.append(f"frozen: {path} (matched {hit}) — needs a human, not a patch")
+            refusals.append(f"frozen: {path} (matched {hit}) -- needs a human, not a patch")
             continue
         if not _matches(path, scope):
             refusals.append(f"out of scope: {path} is not matched by any scope glob")

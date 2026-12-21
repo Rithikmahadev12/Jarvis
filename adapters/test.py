@@ -3,7 +3,7 @@
 Generic on purpose: the profile names the URL, the credential, the field and the
 signal. This module supplies no knowledge of any particular site.
 
-On a hit it captures the triage bundle — innerText, screenshot, and the real
+On a hit it captures the triage bundle -- innerText, screenshot, and the real
 status of the top-level request. That bundle is the difference between knowing
 and guessing: a block page and a 403 from the origin look identical in a
 screenshot and need opposite fixes.
@@ -139,7 +139,7 @@ def Result_blocked(verdict, bundle):
 
     return Result(
         Status.BLOCKED,
-        f"blocked: {verdict['class']} — {verdict['why']}",
+        f"blocked: {verdict['class']} -- {verdict['why']}",
         {"class": verdict["class"], "why": verdict["why"], "bundle": bundle},
     )
 

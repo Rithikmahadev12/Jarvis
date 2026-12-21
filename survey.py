@@ -91,13 +91,13 @@ LOCK_NAMES = {
 
 # Things that cost real money or real history if a patch walks over them.
 RISK_RULES = [
-    (re.compile(r"(^|/)\.github/workflows/.+\.ya?ml$"), "CI workflow — a bad edit breaks every push, not just this one"),
-    (re.compile(r"(^|/)(migrations|migrate|alembic|db/migrate)/"), "migration — order and checksums matter"),
-    (re.compile(r"(^|/)(render\.ya?ml|vercel\.json|netlify\.toml|fly\.toml|Procfile|Dockerfile|docker-compose\.ya?ml|railway\.json|wrangler\.toml)$"), "deploy config — controls how the live origin behaves"),
-    (re.compile(r"(^|/)\.env(\.example|\.sample)?$", re.I), "env template — keys drift silently"),
-    (re.compile(r"(^|/)(package|composer)\.json$"), "manifest — dependency and script changes ripple"),
-    (re.compile(r"(^|/)tsconfig.*\.json$"), "type config — one wrong field fails the whole build"),
-    (re.compile(r"(^|/)(LICENSE|COPYING)(\.\w+)?$"), "licence — has to survive verbatim"),
+    (re.compile(r"(^|/)\.github/workflows/.+\.ya?ml$"), "CI workflow -- a bad edit breaks every push, not just this one"),
+    (re.compile(r"(^|/)(migrations|migrate|alembic|db/migrate)/"), "migration -- order and checksums matter"),
+    (re.compile(r"(^|/)(render\.ya?ml|vercel\.json|netlify\.toml|fly\.toml|Procfile|Dockerfile|docker-compose\.ya?ml|railway\.json|wrangler\.toml)$"), "deploy config -- controls how the live origin behaves"),
+    (re.compile(r"(^|/)\.env(\.example|\.sample)?$", re.I), "env template -- keys drift silently"),
+    (re.compile(r"(^|/)(package|composer)\.json$"), "manifest -- dependency and script changes ripple"),
+    (re.compile(r"(^|/)tsconfig.*\.json$"), "type config -- one wrong field fails the whole build"),
+    (re.compile(r"(^|/)(LICENSE|COPYING)(\.\w+)?$"), "licence -- has to survive verbatim"),
 ]
 
 _IMPORT_RE = re.compile(
@@ -219,7 +219,7 @@ def survey(root, out_dir) -> dict:
         },
         "truncated": truncated,
         "truncation_note": (
-            f"hit the {MAX_FILES}-file cap — the tail of the tree was not read" if truncated else None
+            f"hit the {MAX_FILES}-file cap -- the tail of the tree was not read" if truncated else None
         ),
         "skipped_dirs": skipped_dirs[:40],
         "extensions": dict(ext_counter.most_common(20)),
@@ -273,7 +273,7 @@ def render_brief(rm: dict) -> str:
     lines += ["## Things that bite", ""]
     if rm["risk"]:
         for item in rm["risk"][:15]:
-            lines.append(f"- `{item['path']}` — {'; '.join(item['why'])}")
+            lines.append(f"- `{item['path']}` -- {'; '.join(item['why'])}")
     else:
         lines.append("- Nothing flagged, which is itself worth checking.")
     lines += [

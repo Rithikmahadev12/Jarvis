@@ -2,9 +2,9 @@
 
 Three failure modes that look identical in a screenshot and need opposite fixes:
 
-  dns_refused    the hostname does not resolve — zone or record missing
-  policy_block   a filter served its own page — the bundle is being read
-  origin_403     the origin refused — server-side, nothing to do with the filter
+  dns_refused    the hostname does not resolve -- zone or record missing
+  policy_block   a filter served its own page -- the bundle is being read
+  origin_403     the origin refused -- server-side, nothing to do with the filter
 
 Treating all three as "harden the bundle" fixes exactly one of them, which is why
 this runs before the next plan instead of after it.
@@ -122,7 +122,7 @@ class DetectRules(Adapter):
         if status == 200 and len(body.strip()) > 40:
             return {"class": "clean", "why": "page served with no block wording"}
 
-        return {"class": "unknown", "why": "no rule matched — needs eyes"}
+        return {"class": "unknown", "why": "no rule matched -- needs eyes"}
 
 
 @register("detect", "none")

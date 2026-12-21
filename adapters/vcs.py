@@ -100,22 +100,28 @@ class VcsGit(Adapter):
     def repo(self):
         return Git(self.cfg.get("path") or self.ctx.profile["repo_path"])
 
-    def gate(self) -> Result:
+    def gate(self, allow=None) -> Result:
         g = self.repo()
         if not g.is_repo():
             return failed(f"not a git repo: {g.root}")
         # The engine writes its own stamp every cycle; that must not read as a stray edit.
-        dirty = [d for d in g.dirty() if ".deploy-stamp" not in d]
+        # `allow` holds the killed cycle's own declared paths, so a resume is not refused
+        # by the very edits it made before dying.
+        allow = {a.replace("\\", "/") for a in (allow or ())}
+        dirty = [
+            d for d in g.dirty()
+            if ".deploy-stamp" not in d and d.split(": ", 1)[-1].strip().replace("\\", "/") not in allow
+        ]
         if dirty:
             return failed(
                 "tree is dirty before the cycle started:\n  "
                 + "\n  ".join(dirty[:12])
-                + "\n(stash or commit it, then resume — `git add -A` would otherwise swallow it)"
+                + "\n(stash or commit it, then resume -- `git add -A` would otherwise swallow it)"
             )
         return ok("tree clean")
 
-    def start(self, cycle: int) -> Result:
-        gate = self.gate()
+    def start(self, cycle: int, allow=None) -> Result:
+        gate = self.gate(allow)
         if not gate.ok:
             return gate
         g = self.repo()

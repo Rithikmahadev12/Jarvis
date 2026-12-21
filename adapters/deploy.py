@@ -1,6 +1,6 @@
 """Waiting for a deploy, by reading the dashboard rather than trusting an API.
 
-One driver per host, selected by the profile that `infer.py` generated — the
+One driver per host, selected by the profile that `infer.py` generated -- the
 engine itself names no host. Each driver knows only three things: where its
 dashboard is, what "live" reads like there, and what a dead build reads like.
 
@@ -41,7 +41,7 @@ class DeployDashboard(Adapter):
             return skipped(f"deploy: {self.cfg.get('kind')} needs no dashboard")
         cdp, tab, service = self._attach()
         if not cdp.is_up():
-            return needs_human(f"no browser with a debug port — {self.dashboard} cannot be watched")
+            return needs_human(f"no browser with a debug port -- {self.dashboard} cannot be watched")
 
         timeout = int(self.cfg.get("timeout_s", 900))
         live_pat = re.compile(self.cfg.get("live_marker") or GENERIC_LIVE, re.I)
@@ -55,7 +55,7 @@ class DeployDashboard(Adapter):
             )
             if not found and service.lower() not in tab.inner_text().lower():
                 return needs_human(
-                    f"'{service}' is not on {self.dashboard} — wrong name, or the session dropped"
+                    f"'{service}' is not on {self.dashboard} -- wrong name, or the session dropped"
                 )
 
         deadline = time.time() + timeout
@@ -112,7 +112,7 @@ class DeployDocker(Adapter):
     needs_cursor = False
 
     def wait(self):
-        return skipped("deploy: docker — image built locally, nothing to wait on")
+        return skipped("deploy: docker -- image built locally, nothing to wait on")
 
 
 @register("deploy", "static")
@@ -120,7 +120,7 @@ class DeployStatic(Adapter):
     needs_cursor = False
 
     def wait(self):
-        return skipped("deploy: static — no build host to wait on")
+        return skipped("deploy: static -- no build host to wait on")
 
 
 @register("deploy", "none")

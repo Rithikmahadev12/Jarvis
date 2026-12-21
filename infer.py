@@ -1,7 +1,7 @@
 """Infer a pipeline from a repo and a spoken task.
 
 Nothing about any project lives in the engine. This module reads what the repo
-actually contains — manifests, scripts, entry points — plus what was said, and
+actually contains -- manifests, scripts, entry points -- plus what was said, and
 proposes a pipeline. Every proposal carries the evidence that produced it, so the
 brief can be corrected rather than trusted.
 
@@ -159,28 +159,28 @@ def infer(repo, task: str = "", repo_map: dict | None = None) -> dict:
         hit = _has(root, signs)
         if hit:
             deploy, manifest = driver, hit
-            evidence.append(f"deploy: {driver} — {_humanise(hit)}")
+            evidence.append(f"deploy: {driver} -- {_humanise(hit)}")
             break
     if deploy == "none":
         static_hit = _has(root, STATIC_SIGNS)
         if static_hit:
             deploy = "static"
             manifest = static_hit
-            evidence.append(f"deploy: static — {_humanise(static_hit)}, no deploy manifest")
+            evidence.append(f"deploy: static -- {_humanise(static_hit)}, no deploy manifest")
         else:
-            questions.append("no deploy manifest and no index.html — how does this ship?")
+            questions.append("no deploy manifest and no index.html -- how does this ship?")
 
     if re.search(r"\brender\b", task, re.I) and deploy != "render":
-        questions.append(f"you said Render but the repo looks like {deploy} — which is right?")
+        questions.append(f"you said Render but the repo looks like {deploy} -- which is right?")
     if re.search(r"\bvercel\b", task, re.I) and deploy != "vercel":
-        questions.append(f"you said Vercel but the repo looks like {deploy} — which is right?")
+        questions.append(f"you said Vercel but the repo looks like {deploy} -- which is right?")
 
     # ------------------------------------------------------------------ test
     url = ""
     task_url = URL_RX.search(task)
     if task_url:
         url = task_url.group(0).rstrip(".")
-        evidence.append(f"test url: {url} — given in the task")
+        evidence.append(f"test url: {url} -- given in the task")
     else:
         for candidate, suffix in (
             ("vercel.json", "vercel.app"),
@@ -210,29 +210,29 @@ def infer(repo, task: str = "", repo_map: dict | None = None) -> dict:
     for lock, cmd in BUILD_BY_LOCK:
         if (root / lock).exists():
             build = cmd
-            evidence.append(f"build: {cmd} — {lock} exists (lockfile build)")
+            evidence.append(f"build: {cmd} -- {lock} exists (lockfile build)")
             break
     if not build:
         for manifest_file, cmd in BUILD_BY_MANIFEST:
             if (root / manifest_file).exists():
                 build = cmd
-                evidence.append(f"build: {cmd} — {manifest_file} exists")
+                evidence.append(f"build: {cmd} -- {manifest_file} exists")
                 break
     if not build and scripts.get("build"):
         build = "npm run build"
-        evidence.append("build: npm run build — package.json declares it")
+        evidence.append("build: npm run build -- package.json declares it")
     if not build and deploy in ("static", "ghpages"):
         build = ""
-        evidence.append("build: none — nothing to compile for a static folder")
+        evidence.append("build: none -- nothing to compile for a static folder")
     elif not build:
-        questions.append("no lockfile, manifest or build script — what build command?")
+        questions.append("no lockfile, manifest or build script -- what build command?")
 
     # ---------------------------------------------------------------- verify
     checks = []
     for name in ("lint", "test"):
         if scripts.get(name):
             checks.append(f"npm run {name}")
-            evidence.append(f"verify: npm run {name} — declared in package.json")
+            evidence.append(f"verify: npm run {name} -- declared in package.json")
     html_files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.htm*") if "node_modules" not in p.parts)[:20]
     js_files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.js") if "node_modules" not in p.parts)[:40]
     py_files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py") if ".venv" not in p.parts)[:40]
@@ -261,12 +261,12 @@ def infer(repo, task: str = "", repo_map: dict | None = None) -> dict:
             for f in root.rglob("*"):
                 if f.is_file() and f.stat().st_size < 20000:
                     low = f.name.lower()
-                    if any(n in low for n in needles) or any(n in f.read_text(errors="ignore").lower() for n in needles):
+                    if any(n in low for n in needles) or any(n in f.read_text(encoding="utf-8", errors="ignore").lower() for n in needles):
                         named = True
                         break
         if named:
             cdn = driver
-            evidence.append(f"cdn: {driver} — named in the task or repo")
+            evidence.append(f"cdn: {driver} -- named in the task or repo")
             break
     if cdn == "none" and deploy == "render" and "cdn" not in lowered:
         questions.append("is there a CDN pull zone in front of this, or is the host direct?")
@@ -287,15 +287,15 @@ def infer(repo, task: str = "", repo_map: dict | None = None) -> dict:
     freeze = list(FREEZE_ALWAYS)
     for extra in (".github/workflows", "migrations", "alembic"):
         if (root / extra).exists():
-            evidence.append(f"frozen: {extra}/ — easy to break, hard to notice")
+            evidence.append(f"frozen: {extra}/ -- easy to break, hard to notice")
     profile["freeze"] = freeze
 
     if (root / ".env").exists() or (root / ".env.example").exists():
-        evidence.append("freeze: .env* — secrets and defaults live there")
+        evidence.append("freeze: .env* -- secrets and defaults live there")
     if re.search(r"\.git", task):
         pass
     if not repo_map or not repo_map.get("files"):
-        evidence.append("survey: no repo map yet — the survey runs before the first cycle")
+        evidence.append("survey: no repo map yet -- the survey runs before the first cycle")
 
     # ---------------------------------------------------------------- scope
     source_globs = []
@@ -442,7 +442,7 @@ def brief_markdown(result: dict, frozen_extra=()) -> str:
         "Approve this before anything is patched. Correct any line by saying the stage and the right value.",
         "",
         f"- **repo** {p['_repo']}",
-        f"- **steps** {' → '.join(p['steps'])}",
+        f"- **steps** {' -> '.join(p['steps'])}",
         f"- **test url** {p.get('test', {}).get('url') or '(none)'}",
         f"- **credential** field '{p.get('test', {}).get('credential', {}).get('field') or 'none'}' from {p.get('test', {}).get('credential', {}).get('source') or 'unsaid'}",
         "",
