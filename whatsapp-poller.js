@@ -621,6 +621,7 @@ async function pollLoop(account) {
       if (!result?.messages?.length && Date.now() - lastBeat > 60_000) {
         lastBeat = Date.now();
         console.log(`[WA-POLLER] ${userKey}: listening (${pollCount} polls, offset ${offset ?? "none"}) â€” no new messages`);
+        WA_BLOCKLIB.reset409();
       }
       if (result?.messages?.length) {
         console.log(`[WA-POLLER] ${userKey}: ${result.messages.length} update(s)`);
@@ -733,7 +734,14 @@ if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Ren
           console.warn(`[WA-POLLER] ${userKey}: repeated 500s, switching to short polls for 5 min.`);
         }
         waitAfter = Math.min(5_000 * Math.pow(2, errorCount - 1), 60_000);
+        _wait = WA_BLOCKLIB.note409();
+        waitAfter = _wait;
+        if (/429/.test(String(msg))) _wait = Math.max(_wait, 5 * 60_000);
         console.warn(`[WA-POLLER] Error #${errorCount} for ${userKey}: ${msg} â€” waiting ${waitAfter / 1000}s.`);
+        if (POLLER_ID) { try { const _ls = await POLLER_ID.reportConflict(String(Date.now())); _ls.forEach(function (x) { console.warn(WA_BLOCKLIB.mark(x)); }); } catch (e) {} }
+        { const _why = WA_BLOCKLIB.hit({}); if (/^(superseded|waiting)/.test(String(_why))) { console.warn("[WA-POLLER] standing down: " + _why); WA_BLOCKLIB.heartbeat(_why); return; } }
+        await sleep(_wait);
+        _wait = 0; waitAfter = 0;
       }
     } finally {
       pollLocks.delete(userKey);
