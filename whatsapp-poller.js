@@ -1,5 +1,13 @@
 ﻿"use strict";
 const POLLER_ID = require('./poller_identity'); // who-am-I register, added by patch-wa-poller
+let _c429 = 0, _last429 = 0;
+function _rateLimitDelay() {
+  const now = Date.now();
+  if (now - _last429 > 120000) _c429 = 0;
+  _last429 = now; _c429++;
+  const l = [2000, 3000, 5000, 8000, 12000, 30000];
+  return l[Math.min(_c429 - 1, l.length - 1)];
+}
 let _c409 = 0, _last409 = 0;
 function _conflictDelay() {
   const now = Date.now();
@@ -76,7 +84,7 @@ function getEarnBrain() {
 }
 
 // â”€â”€ config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const BOOT_DELAY_MS    = 8_000;
+const BOOT_DELAY_MS    = 3_000;
 const PASSIVE_WAIT_MS  = 5 * 60_000;
 const PROCESS_START    = Date.now();
 
@@ -708,9 +716,9 @@ async function pollLoop(account) {
         if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
         else console.warn("[WA-POLLER] ðŸ”Ž I am NOT on Render â€” I may be the one causing the 409 for the Render copy. Stop this process.");
       } else if (is429) {
-        waitAfter  = 60_000;
+        waitAfter  = -1;
         errorCount = 0;
-        console.warn(`[WA-POLLER] 429 for ${userKey} â€” rate limited, waiting 60s.`);
+        console.warn(`[WA-POLLER] 429 for ${userKey} â€” rate limited, throttled.`);
       } else {
         // Three 500s in a row: try short polls for 5 minutes and log whether they get through.
         if (errorCount >= 3 && msg.includes("(500)") && Date.now() >= shortUntil) {
@@ -725,6 +733,7 @@ async function pollLoop(account) {
     }
 
     if (waitAfter > 0) await sleep(_conflictDelay());
+    else if (waitAfter === -1) await sleep(_rateLimitDelay());
   }
 
   console.log(`[WA-POLLER] Loop ended for ${userKey}`);
