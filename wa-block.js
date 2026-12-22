@@ -17,7 +17,10 @@ const BLOCKED = [
       ip: '128.24.35.10',
       sessions: [],
       added: '2026',
-      note: 'GitHub Actions runner (ci) - random hostname per run, so match the env'
+      env: 'GITHUB_ACTIONS',
+      override: 'WA_FORCE_POLL',
+      // prefix/ip are log tags only - the block rule is the ci check in hit()
+      note: 'GitHub Actions runner - random hostname per run, so the block is by env'
     }
 ];
 
@@ -52,9 +55,8 @@ function hit(extra) {
       if (e.service && env.indexOf(e.service.toLowerCase()) >= 0) return 'env ' + e.service;
       if (e.service && s.service === e.service) return 'service ' + e.service;
       if (e.instance && s.host.indexOf(e.instance) === 0) return 'instance ' + e.instance;
-      if (e.prefix && s.host.indexOf(e.prefix) === 0) return 'host ' + e.prefix;
+      if (e.env && s.ci === 'true' && String(process.env[e.override] || '') !== '1') return 'ci ' + s.host;
     }
-    if (s.ci === 'true' && String(process.env.WA_FORCE_POLL || '') !== '1') return 'ci ' + s.host;
     if (s.host && env.indexOf(s.host.toLowerCase()) >= 0) return 'env host ' + s.host;
     return null;
 }
