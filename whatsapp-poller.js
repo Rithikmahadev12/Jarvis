@@ -599,6 +599,7 @@ async function pollLoop(account) {
     if (pollLocks.get(userKey)) { await sleep(500); continue; }
     pollLocks.set(userKey, true);
     let waitAfter = 0;
+    let _wait      = 0;
 
     // Pick up a changed key (env var, B2 restore, or re-registration) without a restart.
     const currentKey = Manager.getAccount(userKey)?.whatsappApiKey;
@@ -708,15 +709,18 @@ async function pollLoop(account) {
 
       if (/Bearer token|Authentication Error|\(401\)/i.test(msg)) {
         waitAfter = 5 * 60_000;
+        _wait = waitAfter;
         console.error(`[WA-POLLER] âŒ WhatsApp REJECTED the API key for ${userKey} (ends â€¦${String(whatsappApiKey).slice(-4)}). ` +
           `Copy a fresh key from the agent's chat info in WhatsApp into WHATSAPP_OWNER_API_KEY on Render. Retrying in 5 min. ${msg}`);
-      } else if (is409) {
         dupCount++;
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
-        console.warn(`[WA-POLLER] ðŸ”’ Mid-run 409 for ${userKey} (${dupCount}) â€” waiting ${waitAfter / 60000} min.`);
-        console.warn(`[WA-POLLER] ðŸ”Ž 409 detail â€” me: ${instanceTag()} | key â€¦${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
-      if (POLLER_ID) POLLER_ID.reportConflict(String(Date.now())).then(function (ls) { if (_c409 % 5 === 1) ls.forEach(function (x) { console.warn(WA_BLOCKLIB.mark(x)); }); }).catch(function (e) { console.warn("[WA-POLLER] reportConflict failed:", e.message); });
-        if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
+        _wait = (/^(1|true|yes|on)$/i.test(String(process.env.WA_POLL_AGGRESSIVE || "").trim()) || dupCount <= 2)
+          ? _conflictDelay()
+          : waitAfter + Math.floor(Math.random() * 700);
+        console.warn(`[WA-POLLER] Mid-run 409 for ${userKey} (${dupCount}) - waiting ${Math.round(_wait / 1000)}s.`);
+        console.warn(`[WA-POLLER] 409 detail - me: ${instanceTag()} | key ...${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
+        if (POLLER_ID) POLLER_ID.reportConflict(String(Date.now())).then(function (ls) { ls.forEach(function (x) { console.warn(WA_BLOCKLIB.mark(x)); }); }).catch(function (e) { console.warn("[WA-POLLER] reportConflict failed:", e.message); });
+if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
         else console.warn("[WA-POLLER] ðŸ”Ž I am NOT on Render â€” I may be the one causing the 409 for the Render copy. Stop this process.");
       } else if (is429) {
         waitAfter  = -1;
@@ -735,7 +739,8 @@ async function pollLoop(account) {
       pollLocks.delete(userKey);
     }
 
-    if (waitAfter > 0) await sleep(_conflictDelay());
+    if (_wait > 0) await sleep(_wait);
+    else if (waitAfter > 0) await sleep(_conflictDelay());
     else if (waitAfter === -1) await sleep(_rateLimitDelay());
   }
 

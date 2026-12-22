@@ -285,6 +285,7 @@ function peerLine(row, age) {
 }
 
 function verdict(peers, me) {
+  try { const W = require('./wa-block'); peers = peers.filter(p => !W.peerHit(peerLine(p[0], p[1]))); } catch (e) {}
   const roles = new Set(peers.map(p => p[0].role));
   if (!peers.length) {
     return '[WA-POLLER] no living peer in the register -- a poller that cannot write heartbeats ' +
@@ -298,7 +299,10 @@ function verdict(peers, me) {
   }
   if (me === 'render') {
     const svc = [...new Set(peers.filter(p => p[0].role === 'render').map(p => p[0].service || '?'))].sort().join(', ');
-    return '[WA-POLLER] verdict: a SECOND Render instance is polling: ' + svc + ' -- strip WA_* from it.';
+    const mine = process.env.RENDER_SERVICE_NAME || '';
+    const others = svc.split(', ').filter(x => x && x !== mine);
+    if (!others.length && svc) return '[WA-POLLER] verdict: an OLD deploy of this same service is still polling: ' + svc + ' -- it should stand down by itself.';
+    return '[WA-POLLER] verdict: a SECOND Render service is polling: ' + svc + ' -- strip WA_* from it.';
   }
   if (me === 'local-pc') {
     const pids = peers.filter(p => p[0].role === 'local-pc').map(p => p[0].pid).join(', ');
