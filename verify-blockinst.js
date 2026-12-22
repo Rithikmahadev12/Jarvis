@@ -19,6 +19,8 @@ else {
     else good.push('wa-block.js exports hit()');
     if (!m.includes("service: 'mcujarvis'")) bad.push("wa-block.js entry has no service: 'mcujarvis'");
     else good.push('wa-block.js entry carries the service name');
+    if (!/GITHUB_ACTIONS/.test(m)) bad.push('wa-block.js has no GitHub Actions rule');
+    else good.push('wa-block.js blocks GitHub Actions runners');
 }
 
 if (!fs.existsSync(POLL)) bad.push(POLL + ' missing');
@@ -56,10 +58,22 @@ else {
 
 if (!bad.length) {
     const b = require('./wa-block');
-    if (b.hit({ host: 'srv-dad1qjafngtc73ffqvm0-hibernate-x', service: 'mcujarvis' }) !== 'service mcujarvis') bad.push('matcher does not return "service mcujarvis"');
-    else good.push('matcher correct: blocked instance hit, own instance clean');
-    if (b.hit({ host: 'srv-d7rq8qegkk3c738qbut0', service: 'jarvis-6tig' }) !== null) bad.push('matcher also hits the healthy instance');
-    if (b.hit({ host: 'Raj', service: '' }) !== null) bad.push('matcher hits a local dev box');
+    if (b.hit({ host: 'srv-dad1qjafngtc73ffqvm0-hibernate-x', service: 'mcujarvis', ci: 'true' }) !== 'service mcujarvis') bad.push('service rule lost priority over the CI rule');
+    else good.push('service rule beats the CI rule');
+    if (b.hit({ host: 'srv-d7rq8qegkk3c738qbut0', service: 'jarvis-6tig', ci: '' }) !== null) bad.push('matcher also hits the healthy instance');
+    else good.push('healthy instance stays clean');
+    if (b.hit({ host: 'Raj', service: '', ci: '' }) !== null) bad.push('matcher hits a local dev box');
+    else good.push('local dev box stays clean');
+    if (String(b.hit({ host: 'runnervmee2he', service: '', ci: 'true' })).indexOf('ci') !== 0) bad.push('matcher does not block a CI runner');
+    else good.push('matcher blocks a CI runner');
+    if (b.hit({ host: 'runnervmee2he', service: '', ci: '' }) !== null) bad.push('matcher blocks a runner-looking host off CI');
+    else good.push('runner-looking host stays clean outside CI');
+    if (!b.peerHit('peer session=1 role=other machine=runnervmee2he ip=128.24.35.10 pid=2')) bad.push('peerHit does not tag a CI runner');
+    else good.push('CI peers get tagged in the log');
+    process.env.WA_FORCE_POLL = '1';
+    if (b.hit({ host: 'runnervmee2he', service: '', ci: 'true' }) !== null) bad.push('WA_FORCE_POLL=1 does not bypass the CI rule');
+    else good.push('WA_FORCE_POLL=1 lets a CI job poll when asked');
+    delete process.env.WA_FORCE_POLL;
 }
 
 good.forEach(l => console.log('PASS  ' + l));
