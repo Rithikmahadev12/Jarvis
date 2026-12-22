@@ -1,5 +1,13 @@
 ﻿"use strict";
 const POLLER_ID = require('./poller_identity'); // who-am-I register, added by patch-wa-poller
+let _c409 = 0, _last409 = 0;
+function _conflictDelay() {
+  const now = Date.now();
+  if (now - _last409 > 60000) _c409 = 0;
+  _last409 = now; _c409++;
+  const ladder = [1200, 1500, 2000, 2500, 3000, 4000, 6000, 10000, 20000, 45000];
+  return ladder[Math.min(_c409 - 1, ladder.length - 1)] + Math.floor(Math.random() * 700);
+}
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // J.A.R.V.I.S â€” WhatsApp Poller  (v6 â€” generative wit engine)
 //
@@ -65,7 +73,7 @@ function getEarnBrain() {
 }
 
 // â”€â”€ config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const BOOT_DELAY_MS    = 35_000;
+const BOOT_DELAY_MS    = 8_000;
 const PASSIVE_WAIT_MS  = 5 * 60_000;
 const PROCESS_START    = Date.now();
 
@@ -570,7 +578,7 @@ async function pollLoop(account) {
     console.warn(`[WA-POLLER] ðŸ”’ Session held by old process for ${userKey} (probe ${probeAttempt}) â€” waiting ${PASSIVE_WAIT_MS / 60000} min.`);
     console.warn(`[WA-POLLER] ðŸ”Ž probe conflict â€” me: ${instanceTag()}`);
     try { POLLER_ID.reportConflict('probe conflict').then(function (ls) { ls.forEach(function (l) { console.warn(l); }); }).catch(function () {}); } catch (e) {}
-    await sleep(PASSIVE_WAIT_MS);
+    await sleep(_conflictDelay());
   }
 
   while (activeLoops.get(userKey)) {
@@ -713,7 +721,7 @@ async function pollLoop(account) {
       pollLocks.delete(userKey);
     }
 
-    if (waitAfter > 0) await sleep(waitAfter);
+    if (waitAfter > 0) await sleep(_conflictDelay());
   }
 
   console.log(`[WA-POLLER] Loop ended for ${userKey}`);
