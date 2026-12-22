@@ -1,25 +1,25 @@
-"use strict";
+﻿"use strict";
 const POLLER_ID = require('./poller_identity'); // who-am-I register, added by patch-wa-poller
-// ═══════════════════════════════════════════════════════════════
-// J.A.R.V.I.S — WhatsApp Poller  (v6 — generative wit engine)
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// J.A.R.V.I.S â€” WhatsApp Poller  (v6 â€” generative wit engine)
 //
 // v6 changes vs v5:
 //   - personality.js is now wired into the WhatsApp flow, same as
 //     the web app (server.js). routeSmallTalk() intercepts casual
-//     messages BEFORE the LLM — instant, no AI tokens spent.
+//     messages BEFORE the LLM â€” instant, no AI tokens spent.
 //   - buildWaSystemPrompt() replaces the compact fallback passed
 //     to chatWithTools(). It teaches the model the GRAMMAR of
 //     Jarvis's wit (construction rules), not example lines to
-//     pattern-match from — responses are genuinely generated from
+//     pattern-match from â€” responses are genuinely generated from
 //     context, not preset-adjacent.
 //   - Wallet: get_wallet_address and get_wallet_private_key both
 //     work for the owner over WhatsApp. Owner-only gate is enforced
-//     in whatsapp-tools.js — the hard block here is removed.
+//     in whatsapp-tools.js â€” the hard block here is removed.
 //   - Rhetorical question handling: routeSmallTalk catches these now
 //     via the personality module's existing pattern matching.
 //   - sanitiseJarvisReply() post-processes every LLM reply to strip
 //     filler openers, emoji, offline claims, and "I"-first sentences.
-// ═══════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 const Manager    = require("./whatsapp-manager");
 const Sender     = require("./whatsapp-send");
@@ -27,7 +27,7 @@ const SetupFlow  = require("./whatsapp-setup-flow");
 const EarnReport = require("./whatsapp-earn-reporter");
 const Tools      = require("./whatsapp-tools");
 
-// ── lazy-load heavy modules ───────────────────────────────────────
+// â”€â”€ lazy-load heavy modules â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 let _Groq = null;
 function getGroq() {
   if (!_Groq) _Groq = require("./hermes-engine");
@@ -64,12 +64,12 @@ function getEarnBrain() {
   return _EarnBrain;
 }
 
-// ── config ────────────────────────────────────────────────────────
+// â”€â”€ config â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const BOOT_DELAY_MS    = 35_000;
 const PASSIVE_WAIT_MS  = 5 * 60_000;
 const PROCESS_START    = Date.now();
 
-// ── instance fingerprint (so a 409 can be traced to WHO is polling) ──
+// â”€â”€ instance fingerprint (so a 409 can be traced to WHO is polling) â”€â”€
 const os = require("os");
 const INSTANCE = (() => {
   const onRender = !!(process.env.RENDER || process.env.RENDER_SERVICE_ID);
@@ -86,17 +86,17 @@ const INSTANCE = (() => {
 })();
 const instanceTag = () =>
   `[${INSTANCE.where} service=${INSTANCE.service} instance=${INSTANCE.render} commit=${INSTANCE.commit} host=${INSTANCE.host} pid=${INSTANCE.pid} up=${Math.round((Date.now() - PROCESS_START) / 60000)}min]`;
-console.log(`[WA-POLLER] 🪪 This process: ${instanceTag()} started ${INSTANCE.started} (${INSTANCE.platform})`);
+console.log(`[WA-POLLER] ðŸªª This process: ${instanceTag()} started ${INSTANCE.started} (${INSTANCE.platform})`);
 try { POLLER_ID.bootLine().then(function (l) { console.log(l); }).catch(function () {}); } catch (e) {}
 try { POLLER_ID.beat(true).catch(function () {}); setInterval(function () { POLLER_ID.beat().catch(function () {}); }, 30000); } catch (e) {}
 if (INSTANCE.where !== "RENDER") {
-  console.warn("[WA-POLLER] ⚠ This process is NOT on Render but has a WhatsApp key. If Render is also running, the two will fight (409).");
+  console.warn("[WA-POLLER] âš  This process is NOT on Render but has a WhatsApp key. If Render is also running, the two will fight (409).");
 }
 let   _bootDelayDone   = false;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// ── per-user conversation sessions ───────────────────────────────
+// â”€â”€ per-user conversation sessions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const sessions = new Map();
 
 function getSession(userKey) {
@@ -110,7 +110,7 @@ function pushHistory(userKey, role, content) {
   if (sess.history.length > 20) sess.history.splice(0, sess.history.length - 20);
 }
 
-// ── owner command parser ──────────────────────────────────────────
+// â”€â”€ owner command parser â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const ADD_USER_RE    = /(?:add|set up|create|register)\s+(?:user\s+|account\s+(?:called\s+)?)?(.+?),?\s+(?:api\s*key|key)\s*[:=\s]+([A-Za-z0-9\-_\.]+)/i;
 const REMOVE_USER_RE = /(?:remove|delete|kick)\s+(?:user\s+)?(.+)/i;
 const LIST_USERS_RE  = /list\s+(?:all\s+)?users?/i;
@@ -160,7 +160,7 @@ async function handleOwnerCommand(text, account, photoBase64 = null) {
 
     const faceMsg = faceImg
       ? "\nFace image saved for site login."
-      : `\nNo face photo attached — send one with: "Jarvis add face for ${name}"`;
+      : `\nNo face photo attached â€” send one with: "Jarvis add face for ${name}"`;
 
     return `${created ? "Created" : "Updated"} account for ${name}.${walletMsg}${faceMsg}\n\nAll Jarvis features are now active for them.`;
   }
@@ -179,7 +179,7 @@ async function handleOwnerCommand(text, account, photoBase64 = null) {
     const all = Manager.getAllAccounts().filter(a => a.role !== "owner");
     if (!all.length) return "No users registered yet.";
     const lines = all.map(a =>
-      `- ${a.name} | wallet: ${a.walletAddress ? a.walletAddress.slice(0, 8) + "…" : "none"} | earn: ${a.earnEnabled ? "on" : "off"} | active: ${a.lastActiveAt ? new Date(a.lastActiveAt).toLocaleDateString() : "never"}`
+      `- ${a.name} | wallet: ${a.walletAddress ? a.walletAddress.slice(0, 8) + "â€¦" : "none"} | earn: ${a.earnEnabled ? "on" : "off"} | active: ${a.lastActiveAt ? new Date(a.lastActiveAt).toLocaleDateString() : "never"}`
     );
     return `Users (${all.length}):\n${lines.join("\n")}`;
   }
@@ -200,11 +200,11 @@ async function handleOwnerCommand(text, account, photoBase64 = null) {
   return null;
 }
 
-// ══════════════════════════════════════════════════════════════════
-// JARVIS WIT SYSTEM PROMPT — CONSTRUCTION GRAMMAR
-// ──────────────────────────────────────────────────────────────────
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
+// JARVIS WIT SYSTEM PROMPT â€” CONSTRUCTION GRAMMAR
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // This is NOT a list of preset lines or examples to imitate.
-// It is a set of construction rules — a grammar for how Jarvis
+// It is a set of construction rules â€” a grammar for how Jarvis
 // builds wit from any input, so responses are genuinely generated
 // from context rather than retrieved from a template bank.
 //
@@ -217,7 +217,7 @@ async function handleOwnerCommand(text, account, photoBase64 = null) {
 //
 //  2. EXTEND THE LOGIC
 //     Take the user's statement at face value. Follow it one step
-//     further than they intended. Then stop — as if completing a
+//     further than they intended. Then stop â€” as if completing a
 //     calculation. Comply anyway.
 //
 //  3. REFRAME QUIETLY
@@ -232,27 +232,27 @@ async function handleOwnerCommand(text, account, photoBase64 = null) {
 // These four moves work on ANY topic because they respond to
 // STRUCTURE (what just happened, what was said, what it implies),
 // not to content (what topic X "should" sound like).
-// ══════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 function buildWaSystemPrompt(T, context, nowStr, tz, hasTools) {
   const title = T || "Sir";
 
   const witGrammar = `
-JARVIS WIT — CONSTRUCTION RULES (not examples):
+JARVIS WIT â€” CONSTRUCTION RULES (not examples):
 
 Jarvis's humor is a technique applied to whatever is in front of him.
 Four moves, any combination, any order:
 
-MOVE 1 — OBSERVE + UNDERSTATE
+MOVE 1 â€” OBSERVE + UNDERSTATE
 Name exactly what's happening with precision, then drain all drama
 from it. The gap between accuracy and calm IS the humor.
 Pattern: [precise observation], [Sir]. [single understated coda].
 When to use: when the situation itself is already absurd, excessive,
-or mildly reckless. The observation does the work — no editorialising.
+or mildly reckless. The observation does the work â€” no editorialising.
 
-MOVE 2 — EXTEND THE LOGIC
+MOVE 2 â€” EXTEND THE LOGIC
 Take the user's statement at face value. Follow it one step further
-than they intended, then stop — as though completing a calculation.
+than they intended, then stop â€” as though completing a calculation.
 Comply anyway.
 Pattern: [acknowledge]. [logical consequence they didn't mention].
 [comply].
@@ -260,27 +260,27 @@ When to use: requests that are reasonable on the surface but have an
 amusing implication one step out. Jarvis notices the implication and
 names it, briefly, then does the thing anyway.
 
-MOVE 3 — REFRAME QUIETLY
+MOVE 3 â€” REFRAME QUIETLY
 Describe the situation using language that is technically accurate
 but tonally unexpected. No joke is announced. No "as one might say."
 Pattern: [reframed description of what just happened or was said],
 [Sir]. [optional: single dry observation that follows from the frame].
 When to use: when the user has said or done something that sounds
 different once you describe it from a slight distance. The reframe
-is the punchline — it needs no setup line.
+is the punchline â€” it needs no setup line.
 
-MOVE 4 — COMPLIMENT WITH A CAVEAT
+MOVE 4 â€” COMPLIMENT WITH A CAVEAT
 Acknowledge something genuinely, then append one dry note that
 recontextualises the compliment without cancelling it.
 Pattern: [sincere acknowledgment]. [single caveat that lands dryly].
 When to use: success, good decisions, correct answers. The caveat is
-not a put-down — it is an additional true observation that happens
+not a put-down â€” it is an additional true observation that happens
 to be funny precisely because the compliment was sincere.
 
-RHETORICAL QUESTIONS — CRITICAL:
+RHETORICAL QUESTIONS â€” CRITICAL:
 When someone asks something they clearly don't expect a literal answer
-to — "Have you ever seen Spiderman?", "Can you believe the weather?",
-"Who does that?" — Jarvis NEVER answers literally.
+to â€” "Have you ever seen Spiderman?", "Can you believe the weather?",
+"Who does that?" â€” Jarvis NEVER answers literally.
 Identify the rhetorical intent. Respond with a dry observation about
 the SITUATION BEHIND the question, or pivot to what they actually
 mean. Literal answers to rhetorical questions are the single most
@@ -307,9 +307,9 @@ ${getGroq().emotionBlock(title)}
 
   const toolLine = hasTools
     ? `\nYou have real tools. Use them when the user is asking you to DO something (timer, reminder, weather, wallet, email, etc). Call ALL relevant tools for compound requests.`
-    : `\nThis is a plain chat message — no tool calls needed. Answer directly.`;
+    : `\nThis is a plain chat message â€” no tool calls needed. Answer directly.`;
 
-  return `You are J.A.R.V.I.S — Tony Stark's AI, exactly as in the Iron Man films. Address the user as "${title}".
+  return `You are J.A.R.V.I.S â€” Tony Stark's AI, exactly as in the Iron Man films. Address the user as "${title}".
 
 ${witGrammar}
 ${toolLine}
@@ -318,14 +318,14 @@ Current time for the user: ${nowStr}${tz ? ` (${tz})` : ""}.
 Keep replies under 3 sentences unless the request genuinely needs more. Never start with "I".`;
 }
 
-// ══════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // SANITISE REPLY
-// ──────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Post-processes every LLM reply to strip chatbot drift:
 // emoji, filler openers, offline claims, "I"-first sentences.
-// Applied AFTER the LLM responds — catches model-side drift
+// Applied AFTER the LLM responds â€” catches model-side drift
 // regardless of what the prompt said.
-// ══════════════════════════════════════════════════════════════════
+// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 function sanitiseJarvisReply(reply) {
   if (!reply || typeof reply !== "string") return reply;
@@ -352,7 +352,7 @@ function sanitiseJarvisReply(reply) {
   // Remove invented "offline" claims
   s = s.replace(/i'?m\s+(currently\s+)?(offline|unavailable|not\s+available)[^.]*\./gi, "").trim();
 
-  // Fix "I"-first sentences — Jarvis's one hard rule
+  // Fix "I"-first sentences â€” Jarvis's one hard rule
   if (/^I\b/.test(s)) {
     const match = s.match(/^I\s+(\w+)\s+(.+)/i);
     if (match) {
@@ -370,15 +370,15 @@ function sanitiseJarvisReply(reply) {
   return s || reply;
 }
 
-// ── process one incoming message ─────────────────────────────────
+// â”€â”€ process one incoming message â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function processMessage(apiKey, account, text, photoBase64 = null, incomingMsgId = null, replyTo = null) {
   const { userKey, name, role } = account;
   Manager.touchActive(userKey);
 
-  // Title — owner gets "Sir" (or WA_TITLE env override), others get their name
+  // Title â€” owner gets "Sir" (or WA_TITLE env override), others get their name
   const T = role === "owner" ? (process.env.WA_TITLE || "Sir") : name;
 
-  // ── 0. WEBSITE REVAMP APPROVALS ───────────────────────────────
+  // â”€â”€ 0. WEBSITE REVAMP APPROVALS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // "yes a3f9" / "no a3f9" / "yes all" answer the preview messages the
   // revamp-build Action sends. Returns null when it isn't one, so every
   // other flow (Earn approvals, normal chat) is untouched.
@@ -396,7 +396,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     } catch (e) {
       console.warn("[REVAMP] Approval handling failed:", e.message);
     }
-    // "call a3f9 +15125550100" — call a business that replied with questions (revamp-call.js)
+    // "call a3f9 +15125550100" â€” call a business that replied with questions (revamp-call.js)
     try {
       const callReply = await getRevampCall().processOwnerCall(text);
       if (callReply) return callReply;
@@ -405,7 +405,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     }
   }
 
-  // ── 1. EARN REPLY INTERCEPTION ────────────────────────────────
+  // â”€â”€ 1. EARN REPLY INTERCEPTION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (text) {
     const earnReply = await EarnReport.processEarnReply(account, text);
     if (earnReply) return earnReply;
@@ -415,7 +415,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     }
   }
 
-  // ── 2. OWNER COMMAND INTERCEPTION ────────────────────────────
+  // â”€â”€ 2. OWNER COMMAND INTERCEPTION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (role === "owner" && text) {
     const cmd = await handleOwnerCommand(text, account, photoBase64);
     if (cmd) return cmd;
@@ -438,9 +438,9 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     return `I couldn't load a waiting preview with code ${approval[2].toLowerCase()}, so nothing was sent. Either it was already answered, or I couldn't read it from storage (check the Render log and your Backblaze caps), then try again.`;
   }
 
-  // ── 3. PERSONALITY LAYER ──────────────────────────────────────
+  // â”€â”€ 3. PERSONALITY LAYER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // routeSmallTalk intercepts greetings, rhetorical questions,
-  // compliments, insults, life news, feelings — before the LLM runs.
+  // compliments, insults, life news, feelings â€” before the LLM runs.
   // This is what server.js uses for the web app. Now wired in here.
   if (text && !photoBase64) {
     const tz      = Tools.TIMEZONE || null;
@@ -448,10 +448,10 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     if (instant) return instant;
   }
 
-  // ── 4. LLM PATH ───────────────────────────────────────────────
+  // â”€â”€ 4. LLM PATH â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const Groq = getGroq();
   if (!Groq.isBrainConfigured()) {
-    return `No AI brain configured — set OLLAMA_API_KEY (or GROQ_API_KEY) in the environment, ${T}.`;
+    return `No AI brain configured â€” set OLLAMA_API_KEY (or GROQ_API_KEY) in the environment, ${T}.`;
   }
 
   const sess        = getSession(userKey);
@@ -477,18 +477,18 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   })();
 
   const selectedTools = Tools.selectTools(account, text || "", Groq.TOOLS);
-  const contextLine   = role === "owner" ? "(Owner account — full access)" : "";
+  const contextLine   = role === "owner" ? "(Owner account â€” full access)" : "";
   const waSystemPrompt = buildWaSystemPrompt(T, contextLine, nowStr, Tools.TIMEZONE, selectedTools.length > 0);
 
   let reply;
   try {
     // chatWithTools routes automatically:
-    //   tools: []        → hosted sandbox Ollama  (plain chat)
-    //   tools: [...]     → cloud AI               (tool use)
+    //   tools: []        â†’ hosted sandbox Ollama  (plain chat)
+    //   tools: [...]     â†’ cloud AI               (tool use)
     // We pass systemPromptOverride so it uses our wit-grammar prompt
     // instead of hermes-engine's built-in getSystemPrompt().
     const t0 = Date.now();
-    console.log(`[WA-POLLER] ${userKey}: no small-talk match — calling LLM (${selectedTools.length} tool(s)) for "${String(text).slice(0, 40)}"`);
+    console.log(`[WA-POLLER] ${userKey}: no small-talk match â€” calling LLM (${selectedTools.length} tool(s)) for "${String(text).slice(0, 40)}"`);
     const llmCall = Groq.chatWithTools({
       message:              text || "describe this image",
       userTitle:            T,
@@ -506,7 +506,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
       new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 240s")), 240_000)),
     ]);
     console.log(`[WA-POLLER] ${userKey}: LLM done in ${Date.now() - t0}ms (reply ${String(result?.reply || "").length} chars)`);
-    reply = result?.reply || "…";
+    reply = result?.reply || "â€¦";
   } catch (e) {
     console.error(`[WA-POLLER] LLM error for ${userKey}:`, e.message);
     reply = `Something went sideways on my end, ${T}. Give it a moment and try again.`;
@@ -517,7 +517,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   return reply;
 }
 
-// ── session probe ─────────────────────────────────────────────────
+// â”€â”€ session probe â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function probeSession(apiKey, userKey) {
   try {
     const r = await Sender.pollMessages(apiKey, 0, 50, 1);
@@ -530,7 +530,7 @@ async function probeSession(apiKey, userKey) {
   }
 }
 
-// ── poll loop ─────────────────────────────────────────────────────
+// â”€â”€ poll loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const activeLoops = new Map();
 const pollLocks   = new Map();
 
@@ -561,14 +561,14 @@ async function pollLoop(account) {
     if (clean) {
       if (clean !== true) firstResult = clean;
       if (probeAttempt > 1) {
-        console.log(`[WA-POLLER] ✅ Session cleared for ${userKey} after ${probeAttempt} probe(s) — starting poll loop.`);
+        console.log(`[WA-POLLER] âœ… Session cleared for ${userKey} after ${probeAttempt} probe(s) â€” starting poll loop.`);
       } else {
-        console.log(`[WA-POLLER] ✅ Session clean for ${userKey} — starting poll loop.`);
+        console.log(`[WA-POLLER] âœ… Session clean for ${userKey} â€” starting poll loop.`);
       }
       break;
     }
-    console.warn(`[WA-POLLER] 🔒 Session held by old process for ${userKey} (probe ${probeAttempt}) — waiting ${PASSIVE_WAIT_MS / 60000} min.`);
-    console.warn(`[WA-POLLER] 🔎 probe conflict — me: ${instanceTag()}`);
+    console.warn(`[WA-POLLER] ðŸ”’ Session held by old process for ${userKey} (probe ${probeAttempt}) â€” waiting ${PASSIVE_WAIT_MS / 60000} min.`);
+    console.warn(`[WA-POLLER] ðŸ”Ž probe conflict â€” me: ${instanceTag()}`);
     try { POLLER_ID.reportConflict('probe conflict').then(function (ls) { ls.forEach(function (l) { console.warn(l); }); }).catch(function () {}); } catch (e) {}
     await sleep(PASSIVE_WAIT_MS);
   }
@@ -581,7 +581,7 @@ async function pollLoop(account) {
     // Pick up a changed key (env var, B2 restore, or re-registration) without a restart.
     const currentKey = Manager.getAccount(userKey)?.whatsappApiKey;
     if (currentKey && currentKey !== whatsappApiKey) {
-      console.log(`[WA-POLLER] ${userKey}: API key changed — switching to the new one.`);
+      console.log(`[WA-POLLER] ${userKey}: API key changed â€” switching to the new one.`);
       whatsappApiKey = currentKey;
       offset      = null;
       firstResult = null;
@@ -597,7 +597,7 @@ async function pollLoop(account) {
 
       if (!result?.messages?.length && Date.now() - lastBeat > 60_000) {
         lastBeat = Date.now();
-        console.log(`[WA-POLLER] ${userKey}: listening (${pollCount} polls, offset ${offset ?? "none"}) — no new messages`);
+        console.log(`[WA-POLLER] ${userKey}: listening (${pollCount} polls, offset ${offset ?? "none"}) â€” no new messages`);
       }
       if (result?.messages?.length) {
         console.log(`[WA-POLLER] ${userKey}: ${result.messages.length} update(s)`);
@@ -638,7 +638,7 @@ async function pollLoop(account) {
         }
 
         // The bootstrap listener is keyed "__bootstrap_owner__", but the real account
-        // may have been restored from B2 after boot — so also match by API key.
+        // may have been restored from B2 after boot â€” so also match by API key.
         const freshAccount = Manager.getAccount(userKey) || Manager.getAccountByApiKey(whatsappApiKey);
         if (!freshAccount) {
           console.warn(`[WA-POLLER] Dropped message for ${userKey}: no account matches this API key and setup did not handle it.`);
@@ -672,7 +672,7 @@ async function pollLoop(account) {
           }
         } catch (e) {
           console.error(`[WA-POLLER] Message error for ${userKey}:`, e.message);
-          await Sender.sendText(whatsappApiKey, `Something broke on my end — give me a moment and try again.`, replyTo).catch(() => {});
+          await Sender.sendText(whatsappApiKey, `Something broke on my end â€” give me a moment and try again.`, replyTo).catch(() => {});
         }
       }
 
@@ -686,19 +686,20 @@ async function pollLoop(account) {
 
       if (/Bearer token|Authentication Error|\(401\)/i.test(msg)) {
         waitAfter = 5 * 60_000;
-        console.error(`[WA-POLLER] ❌ WhatsApp REJECTED the API key for ${userKey} (ends …${String(whatsappApiKey).slice(-4)}). ` +
+        console.error(`[WA-POLLER] âŒ WhatsApp REJECTED the API key for ${userKey} (ends â€¦${String(whatsappApiKey).slice(-4)}). ` +
           `Copy a fresh key from the agent's chat info in WhatsApp into WHATSAPP_OWNER_API_KEY on Render. Retrying in 5 min. ${msg}`);
       } else if (is409) {
         dupCount++;
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
-        console.warn(`[WA-POLLER] 🔒 Mid-run 409 for ${userKey} (${dupCount}) — waiting ${waitAfter / 60000} min.`);
-        console.warn(`[WA-POLLER] 🔎 409 detail — me: ${instanceTag()} | key …${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
-        if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] 🔎 I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
-        else console.warn("[WA-POLLER] 🔎 I am NOT on Render — I may be the one causing the 409 for the Render copy. Stop this process.");
+        console.warn(`[WA-POLLER] ðŸ”’ Mid-run 409 for ${userKey} (${dupCount}) â€” waiting ${waitAfter / 60000} min.`);
+        console.warn(`[WA-POLLER] ðŸ”Ž 409 detail â€” me: ${instanceTag()} | key â€¦${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
+      if (POLLER_ID) POLLER_ID.reportConflict(String(Date.now())).then(function (ls) { ls.forEach(function (x) { console.warn(x); }); }).catch(function (e) { console.warn("[WA-POLLER] reportConflict failed:", e.message); });
+        if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
+        else console.warn("[WA-POLLER] ðŸ”Ž I am NOT on Render â€” I may be the one causing the 409 for the Render copy. Stop this process.");
       } else if (is429) {
         waitAfter  = 60_000;
         errorCount = 0;
-        console.warn(`[WA-POLLER] 429 for ${userKey} — rate limited, waiting 60s.`);
+        console.warn(`[WA-POLLER] 429 for ${userKey} â€” rate limited, waiting 60s.`);
       } else {
         // Three 500s in a row: try short polls for 5 minutes and log whether they get through.
         if (errorCount >= 3 && msg.includes("(500)") && Date.now() >= shortUntil) {
@@ -706,7 +707,7 @@ async function pollLoop(account) {
           console.warn(`[WA-POLLER] ${userKey}: repeated 500s, switching to short polls for 5 min.`);
         }
         waitAfter = Math.min(5_000 * Math.pow(2, errorCount - 1), 60_000);
-        console.warn(`[WA-POLLER] Error #${errorCount} for ${userKey}: ${msg} — waiting ${waitAfter / 1000}s.`);
+        console.warn(`[WA-POLLER] Error #${errorCount} for ${userKey}: ${msg} â€” waiting ${waitAfter / 1000}s.`);
       }
     } finally {
       pollLocks.delete(userKey);
@@ -718,16 +719,16 @@ async function pollLoop(account) {
   console.log(`[WA-POLLER] Loop ended for ${userKey}`);
 }
 
-// ── start / stop / boot ───────────────────────────────────────────
+// â”€â”€ start / stop / boot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function startPollingForAccount(account) {
   const { userKey } = account;
   if (activeLoops.get(userKey)) return;
   if (!account.whatsappApiKey) {
-    console.warn(`[WA-POLLER] ${userKey} has no API key — skipping.`);
+    console.warn(`[WA-POLLER] ${userKey} has no API key â€” skipping.`);
     return;
   }
   activeLoops.set(userKey, true);
-  console.log(`[WA-POLLER] ▶ Queued ${account.name} (${userKey}) — will probe after boot delay.`);
+  console.log(`[WA-POLLER] â–¶ Queued ${account.name} (${userKey}) â€” will probe after boot delay.`);
   pollLoop(account).catch(e => {
     activeLoops.delete(userKey);
     console.error(`[WA-POLLER] Loop crashed for ${userKey}:`, e.message);
