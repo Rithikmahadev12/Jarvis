@@ -1,4 +1,5 @@
 ﻿"use strict";
+const WA_BLOCKLIB = require('./wa-block');
 const POLLER_ID = require('./poller_identity'); // who-am-I register, added by patch-wa-poller
 let _c429 = 0, _last429 = 0;
 function _rateLimitDelay() {
@@ -554,6 +555,8 @@ const activeLoops = new Map();
 const pollLocks   = new Map();
 
 async function pollLoop(account) {
+  const _blk = WA_BLOCKLIB.hit();
+  if (_blk) { console.warn(`[WA-POLLER] BLOCKED (${_blk}) -- this instance does not poll WhatsApp.`); return; }
   const { userKey } = account;
   let { whatsappApiKey } = account;
   let offset     = null;
@@ -712,7 +715,7 @@ async function pollLoop(account) {
         waitAfter = Math.min(PASSIVE_WAIT_MS * dupCount, 15 * 60_000);
         console.warn(`[WA-POLLER] ðŸ”’ Mid-run 409 for ${userKey} (${dupCount}) â€” waiting ${waitAfter / 60000} min.`);
         console.warn(`[WA-POLLER] ðŸ”Ž 409 detail â€” me: ${instanceTag()} | key â€¦${String(whatsappApiKey).slice(-4)} | provider said: ${msg.slice(0, 400)}`);
-      if (POLLER_ID) POLLER_ID.reportConflict(String(Date.now())).then(function (ls) { if (_c409 % 5 === 1) ls.forEach(function (x) { console.warn(x); }); }).catch(function (e) { console.warn("[WA-POLLER] reportConflict failed:", e.message); });
+      if (POLLER_ID) POLLER_ID.reportConflict(String(Date.now())).then(function (ls) { if (_c409 % 5 === 1) ls.forEach(function (x) { console.warn(WA_BLOCKLIB.mark(x)); }); }).catch(function (e) { console.warn("[WA-POLLER] reportConflict failed:", e.message); });
         if (INSTANCE.where === "RENDER") console.warn("[WA-POLLER] ðŸ”Ž I am on Render, so the OTHER poller is elsewhere: your PC, a 2nd Render service, or an old deploy. Check dashboard.render.com for other services/instances using this WhatsApp key.");
         else console.warn("[WA-POLLER] ðŸ”Ž I am NOT on Render â€” I may be the one causing the 409 for the Render copy. Stop this process.");
       } else if (is429) {
@@ -741,6 +744,8 @@ async function pollLoop(account) {
 
 // â”€â”€ start / stop / boot â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function startPollingForAccount(account) {
+  const _blk = WA_BLOCKLIB.hit();
+  if (_blk) { console.warn(`[WA-POLLER] BLOCKED (${_blk}) -- this instance does not poll WhatsApp.`); return; }
   const { userKey } = account;
   if (activeLoops.get(userKey)) return;
   if (!account.whatsappApiKey) {
