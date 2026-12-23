@@ -16,10 +16,19 @@ from PySide6.QtCore import QObject, Signal
 
 VENDOR = str(Path(__file__).resolve().parent / "vendor")
 KEY_NAMES = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
-             "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
-DEFAULT_PROVIDER = "gemini:gemini-3.1-flash-lite"
+             "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
+             "inferway": "INFERWAY_API_KEY"}
+DEFAULT_PROVIDER = "inferway:qwen/qwen4-35b-a3b-uncensored"
+DEFAULT_FALLBACK = "gemini:gemini-3.1-flash-lite"
 FALLBACK = "\x00fallback:"
 REFUSED = "\x00refused:"
+
+
+def provider_specs(cfg: dict) -> list:
+    """Specs to try, in order: the one chosen, then the fallback once."""
+    primary = str((cfg or {}).get("provider") or DEFAULT_PROVIDER)
+    fallback = str((cfg or {}).get("fallback_provider") or DEFAULT_FALLBACK)
+    return [primary] if not fallback or fallback == primary else [primary, fallback]
 
 _LEAD = r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:(?:please|can you|could you) )?"
 _GUIDE = re.compile(_LEAD + r"(?:teach me|show me (?:how|where)|guide me|walk me through|how do i|where (?:is|do i)|"
@@ -122,13 +131,17 @@ class Pilot(QObject):
         load_env()
         if sys.version_info < (3, 11):
             return "Screen control needs Python 3.11 or newer."
-        vendor = str(self.cfg.get("provider") or DEFAULT_PROVIDER).split(":")[0]
-        name = KEY_NAMES.get(vendor)
-        if name and self.cfg.get("api_key"):
-            os.environ[name] = self.cfg["api_key"]
-        if name and not os.environ.get(name):
-            return f"I need an API key. Put {name} in your Jarvis .env file."
-        return ""
+        primary = str(self.cfg.get("provider") or DEFAULT_PROVIDER)
+        missing = []
+        for spec in provider_specs(self.cfg):
+            vendor = spec.split(":")[0]
+            name = KEY_NAMES.get(vendor)
+            if name and self.cfg.get("api_key") and spec == primary:
+                os.environ[name] = self.cfg["api_key"]
+            if not name or os.environ.get(name):
+                return ""
+            missing.append(name)
+        return f"I need an API key. Put {missing[0]} in your Jarvis .env file."
 
     def start(self, task: str, guide: bool) -> None:
         self.busy = True
@@ -139,15 +152,20 @@ class Pilot(QObject):
             self._killswitch.trigger("user said stop")
 
     def _thread(self, task: str, guide: bool) -> None:
-        try:
-            summary = asyncio.run(self._run(task, guide))
-        except Exception as exc:
-            summary = f"That failed: {type(exc).__name__}: {exc}"
+        specs = provider_specs(self.cfg)
+        summary = ""
+        for i, spec in enumerate(specs):
+            try:
+                summary = asyncio.run(self._run(task, guide, spec))
+            except Exception as exc:
+                summary = f"That failed: {type(exc).__name__}: {exc}"
+                if not (self._killswitch and self._killswitch.stopped):
+                    summary = FALLBACK + summary
             stopped = bool(self._killswitch and self._killswitch.stopped)
-            if can_fall_back(summary, 0, stopped):
-                self._killswitch, self.busy = None, False
-                self.fallback.emit(task, summary)
-                return
+            if not (summary.startswith(FALLBACK) and can_fall_back(summary, 0, stopped) and i + 1 < len(specs)):
+                break
+            self._killswitch, self.busy = None, False
+            print(f"  hands   : {spec} did nothing - retrying with {specs[i + 1]}")
         self._killswitch, self.busy = None, False
         if summary.startswith(REFUSED):
             self.refused.emit(task, summary[len(REFUSED):])
@@ -168,7 +186,7 @@ class Pilot(QObject):
             await asyncio.sleep(0.4)        # let the click on the card finish before watching input again
             self._asking = False
 
-    async def _run(self, task: str, guide: bool) -> str:
+    async def _run(self, task: str, guide: bool, spec: Optional[str] = None) -> str:
         if VENDOR not in sys.path:
             sys.path.insert(0, VENDOR)
         from freefall.act.backend import make_input_backend
@@ -188,7 +206,7 @@ class Pilot(QObject):
         from freefall.safety import KillSwitch, SafetyGate
 
         cfg = load_config()
-        provider_spec = str(self.cfg.get("provider") or DEFAULT_PROVIDER)
+        provider_spec = str(spec or self.cfg.get("provider") or DEFAULT_PROVIDER)
         provider = get_provider(provider_spec, cfg)
         decider = get_decider(str(self.cfg.get("decider") or f"structured:{provider_spec}"), cfg)
         live = not guide and not self.cfg.get("dry_run", False)
