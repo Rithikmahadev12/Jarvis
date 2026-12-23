@@ -313,6 +313,9 @@ function popConditional(trigger) {
   return hits;
 }
 
+let _dueHook = null;
+function setDueHook(fn) { _dueHook = fn; }
+
 function getDue() {
   const items = loadAll();
   const now = Date.now();
@@ -321,7 +324,7 @@ function getDue() {
     due.forEach(it => { it.fired = true; });
     saveAll(items);
   }
-  return due.map(it => ({
+  const out = due.map(it => ({
     id:   it.id,
     type: it.type,
     label: it.label,
@@ -329,6 +332,8 @@ function getDue() {
       ? `Time's up, Sir — "${it.label}".`
       : `Reminder, Sir: ${it.label}.`,
   }));
+  if (out.length && _dueHook) { try { Promise.resolve(_dueHook(out)).catch(() => {}); } catch (_) {} }
+  return out;
 }
 
 function listUpcoming(limit = 8) {
@@ -529,6 +534,7 @@ module.exports = {
   popConditional,
   buildAgendaReply,
   getDue,
+  setDueHook,
   listUpcoming,
   cancelMostRecent,
 };

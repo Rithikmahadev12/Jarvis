@@ -5952,6 +5952,7 @@ async function boot() {
 
   Improve.startImprovementLoop(5 * 60 * 1000);
   EarnBrain.startScheduler();
+  try { require("./reminder-wa-bridge").start(); } catch (e) { console.warn("[WA-REMIND] bridge not started:", e.message); }
   Trainer.startTrainingLoop(15 * 60 * 1000);
   OwnBrainTrainer.startOwnBrainTraining(10 * 60 * 1000);
   Persistence.startAutoSync();
