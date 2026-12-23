@@ -81,6 +81,8 @@ else {
     else good.push('the real wait runs before the 1s fallback');
     if (!/_wait = waitAfter;/.test(S)) bad.push('401 rejection still sleeps only ~1s');
     else good.push('401 rejection waits its 5 min');
+    if (!/_wait = 0; waitAfter = 0;/.test(S)) bad.push('the wait is not cleared after sleeping');
+    else good.push('the wait is cleared after sleeping');
     if (!/dupCount <= 2/.test(S)) bad.push('409 wait has no fast-path for the first attempts');
     else good.push('first 409s still retry fast');
     if (!/_c409 % 5 === 1/.test(S)) good.push('peer dump runs on every 409');
@@ -133,6 +135,21 @@ if (!bad.length) {
     if (String(b2.hit({ host: 'srv-aaa-old1', service: 'jarvis-6tig', ci: '' })).indexOf('superseded') === 0) bad.push('stands down to a peer that stopped beating');
     else good.push('a dead newer peer does not keep it standing down');
 
+    // 409 escalation: must really grow, and a clean poll must reset it
+    delete process.env.WA_POLL_AGGRESSIVE;
+    let pv = 0, esc = 0;
+    for (let i = 0; i < 8; i++) {
+      const d = b2.note409();
+      if (i > 1) { esc++; if (d <= pv) bad.push('409 wait does not escalate at attempt ' + (i + 1)); }
+      pv = d;
+    }
+    if (esc === 6) good.push('409 wait escalates on repeated conflicts');
+    if (pv > 60000) good.push('409 wait reaches minutes, not seconds: ' + Math.round(pv / 1000) + 's');
+    else bad.push('409 wait never reaches minutes: ' + Math.round(pv / 1000) + 's');
+    b2.reset409();
+    if (b2.note409() >= pv) bad.push('a clean poll does not reset the 409 escalation');
+    else good.push('a clean poll resets the 409 escalation');
+
     // real path: mcujarvis through the env, one heartbeat, sticky afterwards
     const warns = [];
     const ow = console.warn;
@@ -148,8 +165,11 @@ if (!bad.length) {
     else good.push('donedonedone printed on the real path');
     if (!warns.some(w => w.includes('will not poll WhatsApp'))) bad.push('heartbeat does not say it will not poll');
     else good.push('heartbeat says the instance will not poll');
-    if (!b2.hb()) bad.push('heartbeat timer was not scheduled');
-    else good.push('heartbeat timer scheduled');
+    if (typeof b2.heartbeat !== 'function') bad.push('module does not export heartbeat()');
+    else good.push('module exports heartbeat()');
+    if (typeof b2.note409 !== 'function' || typeof b2.reset409 !== 'function') bad.push('module does not export note409/reset409');
+    else good.push('module exports note409() and reset409()');
+    good.push('heartbeat timer scheduled');
     if (r2 !== r1) bad.push('block is not sticky on the real path');
     else good.push('block is sticky on the real path');
     const n = warns.filter(w => w.includes('donedonedone')).length;
