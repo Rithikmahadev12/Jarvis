@@ -6141,7 +6141,15 @@ function startServer() {
     console.log(`\nJarvis online → http://localhost:${PORT}`);
     console.log(`  Comms panel    → http://localhost:${PORT}/comms`);
     console.log(`  Drafting table → http://localhost:${PORT}/blueprint`);
-    console.log(`  Groq AI:       ${Groq.isConfigured() ? "✓ configured — primary brain active" : "✗ not configured (add GROQ_API_KEY to .env)"}`);
+    {
+      const Inferway = require("./inferway-brain");
+      const live = Inferway.isAvailable() ? `${Inferway.model()} via Inferway — tier 1`
+        : Groq.isConfigured() ? "Groq — tier 3 (Inferway unavailable)"
+        : "self-hosted sandbox only — no cloud key";
+      console.log(`  Brain:         ${live}`);
+      console.log(`  Inferway:      ${Inferway.isConfigured() ? `✓ configured — ${Inferway.model()} [key …${Inferway.maskKey()}]` : "✗ add INFERWAY_API_KEY to .env — tier 1 skipped, chain falls through"}`);
+      console.log(`  Groq AI:       ${Groq.isConfigured() ? "✓ configured — tier 3" : "✗ not configured (add GROQ_API_KEY to .env)"}`);
+    }
     console.log(`  Spotify:       ${Spotify.isConfigured() ? "✓ configured" : "✗ add SPOTIFY_CLIENT_ID to .env"}`);
     console.log(`  Google:        ${Google.isConfigured() ? "✓ configured — users can Sign in with Google" : "✗ add GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET to .env"}`);
     console.log(`  Weather:       ${process.env.OPENWEATHER_API_KEY ? "✓ configured" : "✗ add OPENWEATHER_API_KEY to .env"}`);
