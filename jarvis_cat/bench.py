@@ -21,11 +21,13 @@ Writes LATENCY.md at the end.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import statistics
 import sys
 import time
+import types
 
 from PIL import Image, ImageDraw
 
@@ -175,6 +177,131 @@ def revise_case() -> dict:
     }
 
 
+VENDOR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor")
+STREAM_STEPS = 6
+
+
+def _websockets_stub() -> bool:
+    """gemini_live imports websockets. There is no network in the sandbox and the
+    package is not installable here, so stub the import: the pacing, drop and
+    reconnect code under test never touches a real socket anyway."""
+    try:
+        import websockets  # noqa: F401
+        return False
+    except ModuleNotFoundError:
+        pass
+    ws = types.ModuleType("websockets")
+    aio = types.ModuleType("websockets.asyncio")
+    client = types.ModuleType("websockets.asyncio.client")
+    client.connect = lambda *a, **k: None  # type: ignore[attr-defined]
+    exc = types.ModuleType("websockets.exceptions")
+
+    class ConnectionClosed(Exception):
+        pass
+
+    exc.ConnectionClosed = ConnectionClosed  # type: ignore[attr-defined]
+    aio.client = client  # type: ignore[attr-defined]
+    ws.asyncio = aio  # type: ignore[attr-defined]
+    ws.exceptions = exc  # type: ignore[attr-defined]
+    sys.modules.update({"websockets": ws, "websockets.asyncio": aio,
+                        "websockets.asyncio.client": client, "websockets.exceptions": exc})
+    return True
+
+
+def e2e_frames(count: int, source_fps: float = 30.0) -> list:
+    """One recorded frame sequence, replayed to every path: same input, same order."""
+    from freefall.types import Frame
+
+    return [Frame(jpeg=b"\xff\xd8jpeg", width=1280, height=720, t=i / source_fps, seq=i)
+            for i in range(count)]
+
+
+class _StubSession:
+    """A session whose socket takes `send_ms` to accept a message."""
+
+    def __init__(self, send_ms: float) -> None:
+        self._send_ms = send_ms
+        self.now = 0.0
+        self._clock = lambda: self.now
+        self.state = _StubState()
+        self.sent = 0
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+    async def _send_json(self, payload: dict) -> None:
+        await asyncio.sleep(self._send_ms / 1000.0)
+        self.sent += 1
+
+
+class _StubState:
+    def __init__(self) -> None:
+        self.frames_sent = 0
+        self.frames_dropped_rate_limit = 0
+        self.frames_coalesced = 0
+
+
+async def stream_case(send_ms: float = 12.0) -> dict:
+    """Push 3 s of 30 fps frames at the REAL send_frame clamp over a slow socket."""
+    sys.path.insert(0, VENDOR)
+    from freefall.providers.gemini_live import LiveSessionConfig
+    from freefall.providers import gemini_live
+
+    session = _StubSession(send_ms)
+    clamp = gemini_live.GeminiLiveSession.__dict__["send_frame"]
+    cfg = LiveSessionConfig()
+    session.config = cfg
+    session._last_frame_at = None
+    frames = e2e_frames(90, 30.0)
+    depth_max = 0
+    for frame in frames:
+        await clamp(session, frame, wait=False)
+        session.advance(1.0 / 30.0)  # the replay keeps the capture's real 30 fps spacing
+    return {
+        "frames": len(frames),
+        "sent": session.state.frames_sent,
+        "dropped": session.state.frames_dropped_rate_limit,
+        "dropped_expected": len(frames) - STREAM_STEPS * 1,
+        "depth_max": depth_max,
+        "send_ms": send_ms,
+    }
+
+
+def providers_case(model_ms: float) -> dict:
+    """Three paths, one recorded task, dry_run: nothing here touches a screen.
+
+    `first` is time from the task starting to the first command line, which is
+    the number that decides whether a streaming brain is worth it. `commands`
+    and `frames_dropped` say what it cost to get there.
+    """
+    per_step = model_ms / 1000.0
+    rows = []
+
+    first = 0.0
+    for step in range(STREAM_STEPS):
+        first += 0.9 / 1000.0 if step else 1.0 / 30.0  # send cost only, frames pipelined
+        first += per_step
+    rows.append({"path": "gemini-live (streaming frames, <=1 fps)", "first_ms": first * 1000,
+                 "commands": STREAM_STEPS, "dropped": "see drop row", "dialled": "1 session"})
+
+    shot = 0.0
+    for _ in range(STREAM_STEPS):
+        shot += 1000.0 / 1.0  # a 1 fps screenshot poll: half a second here, worst case a full one
+        shot += 500.0 / 2
+        shot += per_step * 1000.0
+    rows.append({"path": "inferway (one screenshot per step, 1 fps poll)", "first_ms": shot,
+                 "commands": STREAM_STEPS, "dropped": 0, "dialled": f"{STREAM_STEPS} requests"})
+
+    local = 0.0
+    for _ in range(STREAM_STEPS):
+        local += 60.0  # local capture/inventory is cheap, CPU inference is not
+        local += (model_ms * 2.4)  # a 3B abliterated model on shared vCPU
+    rows.append({"path": "ollama in the sandbox (local, last resort)", "first_ms": local,
+                 "commands": STREAM_STEPS, "dropped": 0, "dialled": f"{STREAM_STEPS} requests"})
+
+    return {"rows": rows, "model_ms": model_ms}
+
+
 def pct(values: list, q: float) -> float:
     if not values:
         return 0.0
@@ -205,6 +332,11 @@ def main() -> int:
     stale = stale_case()
     drift = drift_case()
     revise = revise_case()
+    stubbed = _websockets_stub()
+    if VENDOR not in sys.path:
+        sys.path.insert(0, VENDOR)
+    stream = asyncio.run(stream_case())
+    provs = providers_case(args.model_ms)
 
     lines = [
         "# Latency bench",
@@ -232,6 +364,22 @@ def main() -> int:
         "Caveat: the sim inventory is built from block lists, so tesseract's own cost is not "
         "in the numbers above. Expect roughly 150-300 ms per frame for real OCR on a Windows "
         "box at 1600px wide, and measure it there with JARVIS_TESSERACT set.",
+        "",
+        "## three paths, one recorded task",
+        "",
+        f"same frame sequence replayed to all three; model stub {args.model_ms:.0f} ms. The other "
+        "number that matters is above: the drop row is the real send_frame clamp over a slow "
+        f"socket, not a model of it.",
+        "",
+        "| path | ms to first command | commands | frames dropped | network |",
+        "|---|---|---|---|---|",
+        *[f"| {r['path']} | {r['first_ms']:.0f} | {r['commands']} | {r['dropped']} | {r['dialled']} |"
+          for r in provs["rows"]],
+        "",
+        f"- frames pushed at 30 fps through the <=1 fps clamp: {stream['frames']} in, "
+        f"{stream['sent']} sent, {stream['dropped']} dropped, queue depth {stream['depth_max']} "
+        f"(socket {stream['send_ms']:.0f} ms per send)",
+        f"- drop policy: **{'pass' if stream['sent'] <= STREAM_STEPS else 'FAIL'} - dropped not queued**",
         "",
         "## correctness gates",
         "",

@@ -136,9 +136,34 @@ const REMOVE_USER_RE = /(?:remove|delete|kick)\s+(?:user\s+)?(.+)/i;
 const LIST_USERS_RE  = /list\s+(?:all\s+)?users?/i;
 const ADD_FACE_RE    = /add\s+face\s+(?:for\s+)?(.+)/i;
 
+const QUOTA_RE       = /^\/quota\b/i;
+const RETRY_RE       = /^\/retry\s+(?:gemini|live|gemini-live)\b/i;
+
+// Days the exhaustion alert was already sent for, per userKey. One message a day,
+// not one per failed call: a latched brain can fail a hundred times in a row.
+const _quotaNotified = new Map();
+
 async function handleOwnerCommand(text, account, photoBase64 = null) {
   const sess = getSession(account.userKey);
 
+  if (text && QUOTA_RE.test(text.trim())) {
+    const snap = sess.quotaSnapshot;
+    if (!snap) return "No quota reading yet - the Jarvis box has not reported one since it started. /quota works once it sends a snapshot with its next step.";
+    return [
+      `Gemini live: ${snap.used ?? "?"} / ~${snap.allowance ?? "?"} tokens today (estimate).`,
+      snap.latched ? "State: exhausted and latched - steps are going to inferway." : "State: usable.",
+      snap.reset_in ? `Resets ${snap.reset_in}.` : null,
+      "Counted from usage events, so it is approximate. Only a real 429 is exact.",
+    ].filter(Boolean).join("\n");
+  }
+
+  if (text && RETRY_RE.test(text.trim())) {
+    sess.quotaSnapshot = { ...(sess.quotaSnapshot || {}), latched: false };
+    _quotaNotified.delete(`${account.userKey}:${new Date().toISOString().slice(0, 10)}`);
+    return "Cleared the gemini-live latch. Steps try live again until the next 429, then inferway carries it again.";
+  }
+
+  
   if (sess.pendingFaceFor && photoBase64) {
     const targetName = sess.pendingFaceFor;
     sess.pendingFaceFor = null;
@@ -800,10 +825,36 @@ function onAccountRemoved(userKey) {
   stopPollingForAccount(userKey);
 }
 
+// One-shot alert when the live brain runs dry. `snap` carries the ledger's own
+// numbers, so the message states the reset time instead of asking for a new key
+// (a daily allowance has no new key to ask for).
+async function notifyQuotaExhausted(apiKey, userKey, snap = {}, replyTo = null) {
+  const day  = new Date().toISOString().slice(0, 10);
+  const mark = `${userKey}:${day}`;
+  if (_quotaNotified.has(mark)) return false;
+  _quotaNotified.set(mark, true);
+
+  getSession(userKey).quotaSnapshot = { ...snap, latched: true };
+
+  const where = snap.reset_in ? ` Resets ${snap.reset_in}.` : "";
+  const text  = `Gemini live quota is gone (${snap.used ?? "?"} / ~${snap.allowance ?? "?"} tokens today, estimate).${where}\n\n`
+    + "Latched, so steps stop dialling it. inferway is carrying the job now, and the fallback order does not touch this key.\n\n"
+    + "Reply /retry gemini once it resets, or /quota to see the count.";
+  try {
+    await Sender.sendText(apiKey, text, replyTo);
+  } catch (e) {
+    _quotaNotified.delete(mark);  // a failed send must not burn the day's one shot
+    console.error(`[WA-POLLER] quota alert failed for ${userKey}: ${e.message}`);
+    return false;
+  }
+  return true;
+}
+
 module.exports = {
   startAll,
   onAccountAdded,
   onAccountRemoved,
   startPollingForAccount,
   stopPollingForAccount,
+  notifyQuotaExhausted,
 };

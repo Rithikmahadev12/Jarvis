@@ -17,7 +17,7 @@ import json
 import ssl
 import time
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable, Mapping, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
 import certifi
@@ -28,12 +28,44 @@ from ..config import ws_proxy
 from ..redact import redact
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
+try:  # the app's own ledger; a bare vendored copy still has to import
+    import quota_state
+except Exception:  # pragma: no cover - vendored without the app around it
+    quota_state = None  # type: ignore[assignment]
+
+
+def quota_exhausted() -> bool:
+    return bool(quota_state is not None and quota_state.is_latched())
+
+
+def latch_quota(reason: str) -> None:
+    if quota_state is not None:
+        quota_state.latch(reason)
+
+
+def record_usage(input_tokens: int | None, output_tokens: int | None) -> None:
+    if quota_state is None:
+        return
+    total = (input_tokens or 0) + (output_tokens or 0)
+    if total:
+        quota_state.record(total)
+
 DEFAULT_MODEL = "gemini-4-live"
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_AUDIO_SAMPLE_RATE = 16_000
 MAX_VIDEO_FPS = 1.0
 RESUMPTION_HANDLE_TTL_S = 2 * 60 * 60  # 2 hours per Gemini Live API docs
 DEFAULT_RECV_TIMEOUT_S = 60.0
+# A socket that keeps dropping is worse than no socket: three inside a minute
+# means the next turn is the fallback's job, not another reconnect.
+DROP_STORM_WINDOW_S = 60.0
+MAX_DROPS_IN_WINDOW = 3
+
+def is_quota_status(value: Any) -> bool:
+    """429 or its aliases. Matched on the status string, never on the message,
+    so a proxy's own wording cannot hide an exhausted daily allowance."""
+    text = str(value or "").upper()
+    return any(mark in text for mark in ("429", "RESOURCE_EXHAUSTED", "QUOTA", "INSUFFICIENT"))
 
 
 def build_ws_url(base_url: str = DEFAULT_BASE_URL) -> str:
@@ -186,8 +218,19 @@ class LiveSessionState:
     interrupted_count: int = 0
     frames_sent: int = 0
     frames_dropped_rate_limit: int = 0
+    frames_coalesced: int = 0  # superseded in the pump before ever reaching the socket
     audio_bytes_sent: int = 0
+    reconnects: int = 0
+    session_drop_stamps: list[float] = field(default_factory=list)
     cancelled_tool_ids: list[str] = field(default_factory=list)
+
+    def storming(self, now: float) -> bool:
+        """True once too many drops land inside the window."""
+        self.session_drop_stamps = [t for t in self.session_drop_stamps if now - t <= DROP_STORM_WINDOW_S]
+        return len(self.session_drop_stamps) >= MAX_DROPS_IN_WINDOW
+
+    def note_drop(self, now: float) -> None:
+        self.session_drop_stamps.append(now)
 
     def valid_handle(self, now: float | None = None) -> str | None:
         if not self.resumption_handle or self.resumption_handle_at is None:
@@ -217,8 +260,10 @@ class GeminiLiveSession:
         on_audio: Callable[[bytes], None] | None = None,
         on_input_transcription: Callable[[str], None] | None = None,
         on_interrupt: Callable[[], None] | None = None,
+        reseed: Callable[[], Awaitable[None]] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self.reseed = reseed
         self.model = model.removeprefix("models/")
         self._key = api_key
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
@@ -304,6 +349,9 @@ class GeminiLiveSession:
             self._handle_control_fields(msg)
             if "error" in msg:
                 status = msg["error"].get("status") or msg["error"].get("code") or "unknown"
+                if is_quota_status(status):
+                    latch_quota(f"setup: {status}")
+                    raise ProviderError(f"Gemini Live quota exhausted ({status})")
                 raise ProviderError(f"Gemini Live setup error: {redact(str(status), (self._key,))}")
             if "setupComplete" in msg or "setup_complete" in msg:
                 return
@@ -329,9 +377,20 @@ class GeminiLiveSession:
             return False
         await self.close()
         self.state.reconnect_count += 1
+        self.state.reconnects += 1
         self.state.go_away_received = False
         await self.connect(timing=timing)
+        await self._reseed()
         return True
+
+    async def _reseed(self) -> None:
+        """A new socket has no screen history: push the newest frame once so the
+        model is not planning against nothing. Never a replay of the backlog."""
+        if self.reseed is not None:
+            try:
+                await self.reseed()
+            except Exception:
+                pass
 
     async def _send_json(self, payload: dict[str, Any]) -> None:
         if self._ws is None and not self._closed:
@@ -385,11 +444,13 @@ class GeminiLiveSession:
             except Exception:
                 pass
         self.state.reconnect_count += 1
+        self.state.reconnects += 1
         self.state.go_away_received = False
         try:
             await self.connect()
         except Exception:
             return False
+        await self._reseed()
         return True
 
     async def send_audio(self, pcm_chunk: bytes, *, sample_rate: int | None = None) -> None:
@@ -543,6 +604,9 @@ class GeminiLiveSession:
 
             if "error" in msg:
                 status = msg["error"].get("status") or msg["error"].get("code") or "unknown"
+                if is_quota_status(status):
+                    latch_quota(f"turn: {status}")
+                    raise ProviderError(f"Gemini Live quota exhausted ({status})")
                 raise ProviderError(f"Gemini Live error: {status}")
 
             usage = msg.get("usageMetadata") or msg.get("usage_metadata")
@@ -638,6 +702,7 @@ class GeminiLiveProvider:
         self.state = LiveSessionState()
         self.timing = StreamTiming()
         self._active_session: GeminiLiveSession | None = None
+        self._latest_frame: Frame | None = None
 
     def open_session(
         self,
@@ -662,8 +727,30 @@ class GeminiLiveProvider:
             on_audio=self.on_audio,
             on_input_transcription=self.on_input_transcription,
             on_interrupt=self.on_interrupt,
+            reseed=self._resend_latest,
             clock=self._clock,
         )
+
+    async def _resend_latest(self) -> None:
+        frame = self._latest_frame
+        if frame is not None and self._active_session is not None:
+            await self._active_session.send_frame(frame, wait=False)
+
+    def latched(self) -> bool:
+        """Today's allowance is gone: answer calls without dialling."""
+        return quota_exhausted()
+
+    def _storm_check(self) -> None:
+        """A socket dropping again and again is a dead path, not a slow one."""
+        now = self._clock()
+        session = self._active_session
+        if session is not None:
+            session.state.note_drop(now)
+            if session.state.storming(now):
+                raise ProviderError(
+                    f"Gemini Live dropped {len(session.state.session_drop_stamps)} sessions in "
+                    f"{DROP_STORM_WINDOW_S:.0f}s - giving the turn to the fallback"
+                )
 
     async def cancel(self) -> None:
         """Cancel the currently active `stream()` turn (barge-in)."""
@@ -686,6 +773,11 @@ class GeminiLiveProvider:
         """
         if not self._key:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
+        if self.latched():
+            raise ProviderError(
+                "Gemini Live quota is exhausted today (latched); retry after the daily reset "
+                "or send /retry gemini"
+            )
 
         self.timing = StreamTiming()
         system_instruction = "\n\n".join(m.content for m in messages if m.role == "system" and m.content)
@@ -706,15 +798,32 @@ class GeminiLiveProvider:
             if pace_images is None:
                 pace_images = audio is None and frames is None
             for frame in images:
+                self._latest_frame = frame
                 await session.send_frame(frame, wait=pace_images)
 
             # Stream concurrent live screen frames if caller supplied an async iterator.
+            # One-slot queue that overwrites: a slow socket costs a dropped frame, never
+            # a growing backlog. Depth stays at zero or one by construction.
             if frames is not None:
+                queue: asyncio.Queue[Frame] = asyncio.Queue(maxsize=1)
+
+                async def _drain() -> None:
+                    async for frame in frames:
+                        self._latest_frame = frame
+                        if queue.full():
+                            try:
+                                queue.get_nowait()
+                                self.state.frames_coalesced += 1
+                            except asyncio.QueueEmpty:
+                                pass
+                        queue.put_nowait(frame)
 
                 async def _pump_frames() -> None:
-                    async for frame in frames:
+                    while True:
+                        frame = await queue.get()
                         await session.send_frame(frame, wait=False)
 
+                drain_task = asyncio.create_task(_drain())
                 frame_task = asyncio.create_task(_pump_frames())
 
             # Stream mic PCM audio chunks if provided.
@@ -737,11 +846,22 @@ class GeminiLiveProvider:
 
             async for delta in session.receive_turn(timing=self.timing):
                 yield delta
+        except ProviderError:
+            self._storm_check()
+            record_usage(self.timing.input_tokens, self.timing.output_tokens)
+            raise
+        except ConnectionClosed:
+            self._storm_check()
+            record_usage(self.timing.input_tokens, self.timing.output_tokens)
+            raise
         finally:
-            if frame_task is not None:
-                frame_task.cancel()
+            record_usage(self.timing.input_tokens, self.timing.output_tokens)
+            for task in (frame_task, locals().get("drain_task")):
+                if task is None:
+                    continue
+                task.cancel()
                 try:
-                    await frame_task
+                    await task
                 except BaseException:
                     pass
             self._active_session = None

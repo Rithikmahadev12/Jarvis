@@ -15,19 +15,43 @@ from typing import Optional
 from PySide6.QtCore import QObject, Signal
 
 VENDOR = str(Path(__file__).resolve().parent / "vendor")
-KEY_NAMES = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY",
+KEY_NAMES = {"gemini": "GEMINI_API_KEY", "gemini-live": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
+             "anthropic": "ANTHROPIC_API_KEY",
              "openrouter": "OPENROUTER_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
              "inferway": "INFERWAY_API_KEY"}
 DEFAULT_PROVIDER = "inferway:qwen/qwen4-35b-a3b-uncensored"
 DEFAULT_FALLBACK = "gemini:gemini-3.1-flash-lite"
+# Streaming brain. Opt-in: DEFAULT_PROVIDER above stays the screenshot-per-step one.
+DEFAULT_LIVE_MODEL = "gemini-4-live"
+# When the streaming brain is primary, Gemini flash-lite is the wrong fallback -
+# one 429 would take the primary and the way out in the same breath.
+LIVE_FALLBACK = "inferway:qwen/qwen4-35b-a3b-uncensored"
+LIVE_LAST_RESORT = "ollama:qwen4-35b-a3b"
 FALLBACK = "\x00fallback:"
 REFUSED = "\x00refused:"
 
 
+def _resolve(spec: str, cfg: dict) -> str:
+    """Expand the bare `gemini-live` alias into `gemini-live:<live_model>`."""
+    if spec.strip() == "gemini-live":
+        return f"gemini-live:{str((cfg or {}).get('live_model') or DEFAULT_LIVE_MODEL)}"
+    return spec
+
+
 def provider_specs(cfg: dict) -> list:
-    """Specs to try, in order: the one chosen, then the fallback once."""
-    primary = str((cfg or {}).get("provider") or DEFAULT_PROVIDER)
-    fallback = str((cfg or {}).get("fallback_provider") or DEFAULT_FALLBACK)
+    """Specs to try, in order. A streaming primary gets a different-vendor
+    fallback and the local box behind it; anything else keeps the old pair."""
+    cfg = cfg or {}
+    primary = _resolve(str(cfg.get("provider") or DEFAULT_PROVIDER), cfg)
+    if primary.startswith("gemini-live:"):
+        chain = [primary, str(cfg.get("fallback_provider") or LIVE_FALLBACK)]
+        chain.append(str(cfg.get("last_resort_provider") or LIVE_LAST_RESORT))
+        seen: list = []
+        for spec in chain:
+            if spec and spec not in seen:
+                seen.append(spec)
+        return seen
+    fallback = str(cfg.get("fallback_provider") or DEFAULT_FALLBACK)
     return [primary] if not fallback or fallback == primary else [primary, fallback]
 
 _LEAD = r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:(?:please|can you|could you) )?"
@@ -54,11 +78,17 @@ def refused(summary: str, commands: int) -> bool:
 
 
 def load_env(paths=None) -> None:
-    """Read KEY=value lines from .env files. Real environment variables win."""
+    """Read KEY=value lines from .env files. Real environment variables win.
+
+    The repo-root .env comes first and is the only place a key belongs. The
+    per-user copies are read only when the root is absent (a frozen exe started
+    from a Start-menu shortcut has no repo to look at), so a dev run and a
+    packaged run cannot drift apart while the root exists.
+    """
     if paths is None:
+        root = Path(__file__).resolve().parents[1] / ".env"
         home = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-        paths = [home / "JarvisApp" / ".env", Path.home() / ".jarvis-cat" / ".env",
-                 Path(__file__).resolve().parents[1] / ".env"]
+        paths = [root] if root.exists() else [home / "JarvisApp" / ".env", Path.home() / ".jarvis-cat" / ".env"]
     for path in paths:
         try:
             lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
@@ -136,12 +166,14 @@ class Pilot(QObject):
         for spec in provider_specs(self.cfg):
             vendor = spec.split(":")[0]
             name = KEY_NAMES.get(vendor)
-            if name and self.cfg.get("api_key") and spec == primary:
+            if name and self.cfg.get("api_key") and spec.startswith(primary.split(":")[0] + ":"):
                 os.environ[name] = self.cfg["api_key"]
-            if not name or os.environ.get(name):
-                return ""
+            if not name or os.environ.get(name) or vendor == "ollama":
+                continue
             missing.append(name)
-        return f"I need an API key. Put {missing[0]} in your Jarvis .env file."
+        if missing:
+            return f"I need an API key. Put {missing[0]} in your Jarvis .env file."
+        return ""
 
     def start(self, task: str, guide: bool) -> None:
         self.busy = True

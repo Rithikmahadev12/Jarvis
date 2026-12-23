@@ -75,3 +75,7 @@ convergence — it passes only if the test still comes back clean.
 Worked example: an anti-filter proxy on Render behind a KeyCDN pull zone. Its
 run profile is one JSON file, generated on first run; nothing about it is
 compiled in.
+
+## Where keys go
+
+All API keys (INFERWAY_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, E2B_API_KEY, ...) go in the repo-root `.env`, which is gitignored. `~/.jarvis-cat/.env` is read only when a frozen exe is started with no repo root beside it. The streaming hands brain (gemini-live) is opt-in: set `provider` under `hands` to `gemini-live`, and `live_model` if you want a model other than gemini-4-live.
