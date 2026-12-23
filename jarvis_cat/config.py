@@ -9,6 +9,7 @@ from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".jarvis-cat.json"
 LOG_DIR = Path.home() / ".jarvis-cat"
+DATA_DIR = Path(os.environ.get("JARVIS_DATA") or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp")
 
 DEFAULTS: dict = {
     "server_url": "http://localhost:3000",
@@ -61,8 +62,8 @@ DEFAULTS: dict = {
 }
 
 
-def repo_root() -> Path:
-    """Folder that holds server.js. JARVIS_HOME wins, else walk up from here."""
+def repo_root() -> Path | None:
+    """Folder that holds server.js. JARVIS_HOME wins, else walk up from here. None if there is none."""
     env = os.environ.get("JARVIS_HOME")
     if env and (Path(env) / "server.js").exists():
         return Path(env)
@@ -70,7 +71,42 @@ def repo_root() -> Path:
     for candidate in (here.parent, *here.parents):
         if (candidate / "server.js").exists():
             return candidate
-    return here.parent
+    return None
+
+
+def code_dir() -> Path:
+    """Folder this package was loaded from. Where seed() puts config.json."""
+    return Path(__file__).resolve().parent.parent
+
+
+def _dotenv(name: str) -> str:
+    """First value for name in the machine's .env files. The process environment still wins upstream."""
+    files = []
+    root = repo_root()
+    if root is not None:
+        files.append(root / ".env")
+    files.append(DATA_DIR / ".env")
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            if key.startswith("export "):
+                key = key[7:].strip()
+            if key != name:
+                continue
+            value = value.strip()
+            if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+                value = value[1:-1]
+            if value:
+                return value
+    return ""
 
 
 def _merge(base: dict, extra: dict) -> dict:
@@ -82,12 +118,26 @@ def _merge(base: dict, extra: dict) -> dict:
     return base
 
 
+def _config_files() -> list:
+    """config.json where it can actually be: repo root, then the code dir, then the data dir."""
+    files = []
+    root = repo_root()
+    if root is not None:
+        files.append(root / "config.json")
+    files += [code_dir() / "config.json", DATA_DIR / "config.json"]
+    return [p for p in files if p.exists()]
+
+
 def _owner_from_repo() -> str:
-    try:
-        data = json.loads((repo_root() / "config.json").read_text(encoding="utf-8"))
-        return str(data.get("owner", {}).get("username", "")).strip()
-    except (OSError, ValueError):
-        return ""
+    for path in _config_files():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        name = str(data.get("owner", {}).get("username", "")).strip()
+        if name:
+            return name
+    return ""
 
 
 def load() -> dict:
@@ -96,8 +146,10 @@ def load() -> dict:
         _merge(cfg, json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         pass
-    if os.environ.get("JARVIS_URL"):
-        cfg["server_url"] = os.environ["JARVIS_URL"].rstrip("/")
+    if "JARVIS_URL" in os.environ:
+        cfg["server_url"] = os.environ["JARVIS_URL"].strip().rstrip("/")   # empty is a real answer
+    elif cfg["server_url"] == DEFAULTS["server_url"]:
+        cfg["server_url"] = _dotenv("JARVIS_URL").strip().rstrip("/")     # only when nothing set one by hand
     if os.environ.get("JARVIS_USER"):
         cfg["user"] = os.environ["JARVIS_USER"]
     if not cfg["user"]:

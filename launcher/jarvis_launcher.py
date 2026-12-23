@@ -13,24 +13,133 @@ from pathlib import Path
 
 DEFAULTS = {"repo": "Rithikmahadev12/Jarvis", "branch": "main", "token": "",
             "server_url": "", "autostart": True}
+# launcher.json stores the address under server_url; the environment and .env use JARVIS_URL.
+STORED_ALIASES = {"JARVIS_URL": "server_url"}
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp"
 CODE, PREV, SHA, BAD = HOME / "code", HOME / "code.prev", HOME / "sha.txt", HOME / "bad.txt"
 FROZEN = getattr(sys, "frozen", False)
 
 
-def settings() -> dict:
-    path = HOME / "launcher.json"
-    cfg = dict(DEFAULTS)
-    if path.exists():
-        cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
-    if not cfg["server_url"]:
+def repo_root() -> Path | None:
+    """Folder holding server.js. None on a frozen build: nothing there survives an update."""
+    env = os.environ.get("JARVIS_HOME")
+    if env and (Path(env) / "server.js").exists():
+        return Path(env)
+    if not FROZEN:
+        here = Path(__file__).resolve().parent
+        for candidate in (here.parent, *here.parents):
+            if (candidate / "server.js").exists():
+                return candidate
+    return None
+
+
+def read_env(path: Path) -> dict:
+    """KEY=VALUE lines. Comments, blanks and lines without = are skipped."""
+    out: dict = {}
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[key] = value
+    return out
+
+
+def env_files() -> list:
+    """The .env files this machine actually has, in precedence order."""
+    files = []
+    root = repo_root()
+    if root is not None:
+        files.append((root / ".env", "repo .env"))
+    files.append((HOME / ".env", "data dir .env"))
+    return [(p, label) for p, label in files if p.exists()]
+
+
+def resolve_env(names) -> dict:
+    """Find each name in the environment, then each .env, then launcher.json.
+
+    Returns name -> (value, source). Nothing already in os.environ is overwritten anywhere.
+    """
+    found: dict = {}
+    for name in names:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            found[name] = (value, "the environment")
+    remaining = [n for n in names if n not in found]
+    for path, label in env_files():                  # repo .env first, data dir second
+        if not remaining:
+            break
+        values = read_env(path)
+        for name in list(remaining):
+            value = (values.get(name) or "").strip()
+            if value:
+                found[name] = (value, label)
+                remaining.remove(name)
+    if remaining:
+        try:
+            stored = json.loads((HOME / "launcher.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            stored = {}
+        for name in remaining:
+            value = str(stored.get(STORED_ALIASES.get(name, name), "") or "").strip()
+            if value:
+                found[name] = (value, "launcher.json")
+    return found
+
+
+def load_env() -> None:
+    """Put .env values into this process so the app and any server it spawns can see them."""
+    for path, _label in env_files():
+        for key, value in read_env(path).items():
+            if value and not os.environ.get(key):
+                os.environ[key] = value
+    os.environ.setdefault("JARVIS_DATA", str(HOME))
+
+
+def ask_url() -> str:
+    try:
         import tkinter
         from tkinter import simpledialog
+    except Exception:
+        return ""
+    try:
         root = tkinter.Tk()
         root.withdraw()
         answer = simpledialog.askstring("Jarvis", "Your Jarvis server address (the Render URL):")
         root.destroy()
-        cfg["server_url"] = (answer or "").strip().rstrip("/")
+    except Exception:
+        return ""
+    return (answer or "").strip().rstrip("/")
+
+
+def settings() -> dict:
+    """Environment first, then the .env files, then launcher.json. The dialog is the last resort."""
+    path = HOME / "launcher.json"
+    cfg = dict(DEFAULTS)
+    if path.exists():
+        cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
+    resolved = resolve_env(("JARVIS_URL",))
+    if "JARVIS_URL" in resolved:
+        cfg["server_url"], source = resolved["JARVIS_URL"]
+        print(f"server address from {source}")
+    else:
+        cfg["server_url"] = ask_url()               # every other source was empty
+        print("server address from the dialog" if cfg["server_url"] else
+              "no server address anywhere; starting with --no-server")
+    cfg["server_url"] = cfg["server_url"].strip().rstrip("/")
+    os.environ["JARVIS_URL"] = cfg["server_url"]    # empty is a real answer, not a missing one
     path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     return cfg
 
@@ -74,14 +183,16 @@ def update(cfg: dict) -> None:
 
 
 def seed() -> None:
-    """First run: use the copy packed into the exe."""
-    if (CODE / "jarvis_cat").exists():
-        return
+    """First run: use the copy packed into the exe. Never overwrite anything already here."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     src = base / "seed" if FROZEN else base
-    shutil.copytree(src / "jarvis_cat", CODE / "jarvis_cat", dirs_exist_ok=True)
-    if (src / "config.json").exists():
-        shutil.copy(src / "config.json", CODE / "config.json")
+    if not (CODE / "jarvis_cat").exists():
+        shutil.copytree(src / "jarvis_cat", CODE / "jarvis_cat", dirs_exist_ok=True)
+        if (src / "config.json").exists():
+            shutil.copy(src / "config.json", CODE / "config.json")
+    for name in ("launcher.json", ".env.example"):
+        if (src / name).exists() and not (HOME / name).exists():
+            shutil.copy(src / name, HOME / name)
 
 
 def autostart(on: bool) -> None:
@@ -119,6 +230,7 @@ def main() -> int:
     HOME.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None or FROZEN:                # no console window, so log to a file
         sys.stdout = sys.stderr = open(HOME / "jarvis.log", "w", encoding="utf-8", buffering=1)
+    load_env()
     cfg = settings()
     autostart(bool(cfg["autostart"]))
     seed()
@@ -129,7 +241,12 @@ def main() -> int:
     if FROZEN:
         os.environ["JARVIS_LAUNCHER"] = sys.executable
     sys.path.insert(0, str(CODE))
-    args = ["--no-server", "--url", cfg["server_url"]] if cfg["server_url"] else []
+    if cfg["server_url"]:
+        args = ["--no-server", "--url", cfg["server_url"]]
+    elif (repo_root() or CODE) and ((repo_root() or CODE) / "server.js").exists():
+        args = []                                   # no address, but there is a local server to spawn
+    else:
+        args = ["--no-server"]                      # no address and no server.js: don't pretend
     try:
         from jarvis_cat.app import main as run
         return run(args)

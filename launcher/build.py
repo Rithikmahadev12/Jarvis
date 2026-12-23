@@ -1,13 +1,35 @@
 """Build dist/Jarvis/Jarvis.exe. Run on Windows from the repo root: python launcher/build.py"""
 
 import ast
+import json
 import os
+import tempfile
 from pathlib import Path
 
 import PyInstaller.__main__
 from openwakeword import utils
 
 utils.download_models(["hey_jarvis_v0.1"])
+
+
+def env_value(name: str) -> str:
+    """First value for name in the repo-root .env, or "". Only the address is baked, never keys."""
+    try:
+        text = Path(".env").read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        if key == name:
+            return value.strip().strip("\"'")
+    return ""
+
 
 # jarvis_cat is loaded from disk at run time, so PyInstaller has to be told what it imports.
 needed = {"tkinter", "tkinter.simpledialog"}
@@ -25,6 +47,21 @@ args = ["launcher/jarvis_launcher.py", "--name", "Jarvis", "--noconsole", "--noc
         "--add-data", f"config.json{os.pathsep}seed",
         "--collect-all", "openwakeword", "--collect-all", "onnxruntime",
         "--collect-all", "sounddevice", "--collect-all", "soundfile", "--collect-all", "certifi"]
+
+# The address is baked in so the exe arrives knowing its server and asks nothing on first run.
+url = env_value("JARVIS_URL")
+if url:
+    baked = Path(tempfile.mkdtemp()) / "launcher.json"
+    baked.write_text(json.dumps({"server_url": url}, indent=2), encoding="utf-8")
+    args += ["--add-data", f"{baked}{os.pathsep}seed/launcher.json"]
+    print(f"baking JARVIS_URL into the seed: {url}")
+else:
+    print("no JARVIS_URL in .env: the exe will ask for the address on first run")
+
+# The template ships; the real .env does not, so a rebuild never overwrites local keys.
+if Path(".env.example").exists():
+    args += ["--add-data", f".env.example{os.pathsep}seed/.env.example"]
+
 for name in sorted(needed):
     args += ["--hidden-import", name]
 PyInstaller.__main__.run(args)
