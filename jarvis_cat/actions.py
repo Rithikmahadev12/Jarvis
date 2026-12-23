@@ -1,301 +1,167 @@
-"""Things the cat does itself, on this machine, with no server round trip.
+"""actions.py - one record per step, so a revision kills the right thing.
 
-parse_action("show me pictures of a pangolin") -> Action(kind="images", ...)
-run(action)                                    -> (ok, message)
+Today an interrupt is all-or-nothing: the run stops. Open Skydive splits it into
+three separate records - what has already happened, what the screen looks like
+now, and what you just changed your mind about - and cancels only the third.
 
-Only five kinds exist: site, search, images, youtube, app. Nothing here builds a
-shell string out of what you said. Queries are URL-quoted, apps come from a fixed
-table (or a bare program name found on PATH), and sites open in your browser.
-Anything that does not parse returns None and goes on to Jarvis as before.
+So each step is a record with a state machine:
+
+    propose -> approve -> fire -> done
+                  |         |
+                  +-> cancel (revision)  +-> stale (drift, re-locate)
+
+`done` records are history and survive a revision. Only the one pending record
+dies. Typing tracks how much of the string already landed, so an interrupt
+leaves the half-typed text in the box instead of fighting it.
 """
 
 from __future__ import annotations
 
-import os
-import re
-import shutil
-import subprocess
-import sys
-import urllib.request
-import webbrowser
-from dataclasses import dataclass
-from typing import Callable, Optional
-from urllib.parse import quote, quote_plus
+import dataclasses
+import itertools
+import threading
+import time
+from typing import Optional
 
-SITES = {
-    "youtube": "https://www.youtube.com", "google": "https://www.google.com",
-    "gmail": "https://mail.google.com", "google maps": "https://maps.google.com",
-    "maps": "https://maps.google.com", "google drive": "https://drive.google.com",
-    "drive": "https://drive.google.com", "google calendar": "https://calendar.google.com",
-    "calendar": "https://calendar.google.com", "github": "https://github.com",
-    "reddit": "https://www.reddit.com", "twitter": "https://x.com", "x": "https://x.com",
-    "instagram": "https://www.instagram.com", "facebook": "https://www.facebook.com",
-    "linkedin": "https://www.linkedin.com", "netflix": "https://www.netflix.com",
-    "twitch": "https://www.twitch.tv", "amazon": "https://www.amazon.com",
-    "wikipedia": "https://www.wikipedia.org", "chatgpt": "https://chatgpt.com",
-    "claude": "https://claude.ai", "whatsapp": "https://web.whatsapp.com",
-    "discord": "https://discord.com/app", "spotify": "https://open.spotify.com",
-    "stack overflow": "https://stackoverflow.com", "stackoverflow": "https://stackoverflow.com",
-}
+PROPOSE, APPROVE, FIRE, DONE, CANCEL, STALE = (
+    "propose", "approve", "fire", "done", "cancel", "stale",
+)
+TERMINAL = (DONE, CANCEL, STALE)
 
-# spoken name -> program per platform. Launched by name, never through a shell string.
-APPS_WIN = {
-    "notepad": "notepad.exe", "calculator": "calc.exe", "calc": "calc.exe", "paint": "mspaint.exe",
-    "file explorer": "explorer.exe", "explorer": "explorer.exe", "files": "explorer.exe",
-    "task manager": "taskmgr.exe", "command prompt": "cmd.exe", "cmd": "cmd.exe",
-    "powershell": "powershell.exe", "terminal": "wt.exe", "settings": "ms-settings:",
-    "chrome": "chrome", "google chrome": "chrome", "edge": "msedge", "firefox": "firefox",
-    "spotify": "spotify", "discord": "discord", "steam": "steam", "slack": "slack",
-    "vscode": "code", "vs code": "code", "visual studio code": "code", "word": "winword",
-    "excel": "excel", "powerpoint": "powerpnt", "obs": "obs64",
-}
-APPS_MAC = {
-    "notepad": "TextEdit", "calculator": "Calculator", "calc": "Calculator", "terminal": "Terminal",
-    "finder": "Finder", "files": "Finder", "settings": "System Settings", "chrome": "Google Chrome",
-    "google chrome": "Google Chrome", "safari": "Safari", "firefox": "Firefox", "spotify": "Spotify",
-    "discord": "Discord", "slack": "Slack", "vscode": "Visual Studio Code",
-    "vs code": "Visual Studio Code", "word": "Microsoft Word", "excel": "Microsoft Excel",
-}
-APPS_LINUX = {
-    "calculator": "gnome-calculator", "terminal": "x-terminal-emulator", "files": "nautilus",
-    "chrome": "google-chrome", "google chrome": "google-chrome", "firefox": "firefox",
-    "spotify": "spotify", "discord": "discord", "slack": "slack", "vscode": "code",
-    "vs code": "code", "settings": "gnome-control-center",
-}
-
-_LEAD = re.compile(
-    r"^(?:(?:hey|ok|okay|yo)\s+)?(?:jarvis|cat)?[,\s]*"
-    r"(?:(?:please|pls|can you|could you|would you|will you|i want you to|i need you to|go ahead and|"
-    r"i want to|i wanna|let's|lets|now)\s+)*", re.I)
-_ARTICLE = re.compile(r"^(?:a|an|the|some|any)\s+", re.I)
-_DOMAIN = re.compile(r"^(?:https?://)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$", re.I)
-_QUESTION_LEAD = re.compile(r"^(?:how|what|why|when|where|who|which|is|are|do|does|did|can|should|tell|explain)\b", re.I)
-_FILLER = {"me", "some", "a", "an", "the", "of", "for", "pictures", "picture", "photos", "photo",
-           "images", "image", "pics", "pic", "show", "find", "get", "search", "look", "up", "please"}
-_PIC_WORDS = r"(?:pictures?|photos?|images?|pics?)"
-_DET = r"(?:(?:some|a|an|the|any|one|a few|a couple of)\s+)?"   # "a picture of", "an image of"
+_counter = itertools.count(1)
 
 
-@dataclass(frozen=True)
+class LedgerError(RuntimeError):
+    pass
+
+
+@dataclasses.dataclass
 class Action:
-    kind: str            # site | search | images | youtube | app
-    target: str          # a URL, or an app name
-    label: str           # what was asked for, short, for display
-    spoken: str          # what the cat says while doing it
+    seq: int
+    operation: str
+    target_id: str
+    label: str
+    text: str = ""
+    state: str = PROPOSE
+    sent: int = 0            # characters of `text` actually delivered
+    created: float = dataclasses.field(default_factory=time.monotonic)
+    note: str = ""
+
+    @property
+    def pending(self) -> bool:
+        return self.state in (PROPOSE, APPROVE, FIRE)
+
+    @property
+    def typed_rest(self) -> str:
+        return self.text[self.sent:]
+
+    def as_dict(self) -> dict:
+        return {
+            "seq": self.seq, "op": self.operation, "target": self.target_id,
+            "label": self.label, "state": self.state, "sent": self.sent,
+        }
 
 
-def _clean(text: str) -> str:
-    t = (text or "").strip().lower()
-    t = re.sub(r"\s+", " ", t).strip(" .!?,;:")
-    t = re.sub(r"\bdot\s+(com|org|net|io|gg|tv|co|ai|dev|app|edu|gov)\b", r".\1", t)
-    t = re.sub(r"\s*\.\s*(com|org|net|io|gg|tv|co|ai|dev|app|edu|gov)\b", r".\1", t)
-    prev = None
-    while prev != t:                    # peel stacked politeness: "hey jarvis can you please ..."
-        prev, t = t, _LEAD.sub("", t, count=1).strip(" ,")
-    return t
+class Ledger:
+    def __init__(self) -> None:
+        self.records: list = []
+        self._lock = threading.Lock()
 
+    # -- lifecycle -------------------------------------------------------
+    def begin(self, operation: str, target_id: str, label: str = "", text: str = "") -> Action:
+        with self._lock:
+            record = Action(next(_counter), operation, target_id, label, text)
+            self.records.append(record)
+            return record
 
-def _subject(raw: str) -> str:
-    raw = _ARTICLE.sub("", raw.strip(" .,'\""))
-    return raw.strip()
+    def _move(self, record: Action, *allowed: str) -> Action:
+        if record.state not in allowed:
+            raise LedgerError(f"step {record.seq}: {record.state} cannot become this")
+        return record
 
+    def approve(self, record: Action) -> Action:
+        self._move(record, PROPOSE)
+        record.state = APPROVE
+        return record
 
-def _meaningful(query: str) -> bool:
-    words = [w for w in re.findall(r"[a-z0-9']+", query.lower()) if w not in _FILLER]
-    return bool(words)
+    def fire(self, record: Action) -> Action:
+        self._move(record, APPROVE)
+        record.state = FIRE
+        return record
 
+    def done(self, record: Action) -> Action:
+        self._move(record, FIRE)
+        record.state = DONE
+        return record
 
-def _url_for_site(name: str) -> Optional[str]:
-    name = name.strip()
-    if name in SITES:
-        return SITES[name]
-    if _DOMAIN.match(name):
-        return name if name.startswith("http") else "https://" + name
-    return None
+    def cancel(self, record: Action, note: str = "") -> Action:
+        self._move(record, PROPOSE, APPROVE, FIRE)
+        record.state = CANCEL
+        record.note = note
+        return record
 
+    def stale(self, record: Action, drift_px: float = 0.0) -> Action:
+        self._move(record, APPROVE)
+        record.state = STALE
+        record.note = f"drift {drift_px:.0f}px"
+        return record
 
-def _apps() -> dict:
-    return APPS_WIN if sys.platform == "win32" else APPS_MAC if sys.platform == "darwin" else APPS_LINUX
+    # -- typing ----------------------------------------------------------
+    def delta(self, record: Action, count: int = 1) -> int:
+        """Record characters that really landed. Clamped to the string."""
+        record.sent = max(0, min(len(record.text), record.sent + count))
+        return record.sent
 
+    def interrupt_typing(self, record: Action) -> str:
+        """Stop mid-type. Whatever already landed stays; the rest is dropped."""
+        if record.state == FIRE:
+            record.state = DONE
+            record.note = f"interrupted after {record.sent}/{len(record.text)} chars"
+        return record.typed_rest
 
-def _youtube(q: str) -> Action:
-    return Action("youtube", "https://www.youtube.com/results?search_query=" + quote_plus(q), q,
-                  f"Playing {q} on YouTube")
+    # -- revisions -------------------------------------------------------
+    def revise(self, record: Optional[Action], new_instruction: str) -> dict:
+        """Kill only the pending step. Everything done stays in history."""
+        cancelled = None
+        if record is not None and record.pending:
+            if record.state == FIRE and record.text:
+                record.note = f"revised after {record.sent} chars"
+            self.cancel(record, note=f"revised: {new_instruction[:60]}")
+            cancelled = record
+        fresh = self.begin("replan", "", label=new_instruction)
+        return {"cancelled": cancelled, "replacement": fresh, "kept": self.history()}
 
+    # -- views -----------------------------------------------------------
+    def history(self) -> list:
+        return [r for r in self.records if r.state == DONE]
 
-def _images(q: str) -> Action:
-    return Action("images", "https://www.google.com/search?tbm=isch&q=" + quote_plus(q), q,
-                  f"Here are pictures of {q}")
-
-
-def _search(q: str) -> Action:
-    return Action("search", "https://www.google.com/search?q=" + quote_plus(q), q, f"Searching for {q}")
-
-
-_SNOW_RE = re.compile(
-    r"^(?:(?:turn|switch|put|set)\s+(?P<a>on|off)\s+(?:the\s+)?snow(?:ing)?"
-    r"|(?:turn|switch|put|set)\s+(?:the\s+)?snow(?:ing)?\s+(?P<b>on|off)"
-    r"|(?P<c>start|stop)\s+(?:the\s+)?snow(?:ing)?"
-    r"|snow\s+(?P<d>on|off)"
-    r"|(?P<e>let it snow)"
-    r"|(?:make it|can you make it)\s+(?P<f>snow))$", re.I)
-
-
-def _snow_intent(t: str) -> Optional[str]:
-    m = _SNOW_RE.match(t.strip())
-    if not m:
-        return None
-    word = m.group("a") or m.group("b") or m.group("c") or m.group("d")
-    if word is None:
-        return "on"
-    return "off" if word.lower() in ("off", "stop") else "on"
-
-
-def parse_action(text: str) -> Optional[Action]:
-    """Turn a request into a local Action, or None if it should go to Jarvis."""
-    t = _clean(text)
-    if not t or len(t) > 160:
-        return None
-
-    snow = _snow_intent(t)
-    if snow:
-        return Action("snow", snow, "snow", "Let it snow" if snow == "on" else "Turning the snow off")
-
-    # --- images: "show me pictures of X", "X pictures", "find images of X"
-    m = re.match(rf"^(?:show|find|get|pull up|bring up|look up|search(?: for)?|display|give)\s+(?:me\s+)?{_DET}"
-                 rf"{_PIC_WORDS}\s+(?:of|for|with)\s+(?P<q>.+)$", t)
-    if not m:
-        m = re.match(rf"^(?:show|find|get|pull up|bring up|display|give)\s+(?:me\s+)?(?P<q>.+?)\s+{_PIC_WORDS}$", t)
-    if not m:
-        m = re.match(rf"^{_PIC_WORDS}\s+of\s+(?P<q>.+)$", t)
-    if not m and not _QUESTION_LEAD.match(t):
-        m = re.match(rf"^(?P<q>[a-z0-9' .-]{{2,60}}?)\s+{_PIC_WORDS}$", t)
-    if m:
-        q = _subject(m.group("q"))
-        if _meaningful(q) and len(q.split()) <= 8:
-            return _images(q)
-        return None
-
-    # --- two-step: "open youtube and play lofi music", "go to spotify then play jazz"
-    m = re.match(r"^(?:open|go to|goto|launch|start|pull up|bring up)\s+(?:the\s+)?(?P<site>youtube|spotify)"
-                 r"(?:\s+(?:app|website|site))?\s*(?:,|&|\band then\b|\band\b|\bthen\b)\s*(?:then\s+)?"
-                 r"(?:play|put on|search(?: for)?|find|watch|queue(?: up)?)\s+(?P<q>.+)$", t)
-    if m:
-        q = _subject(re.sub(r"\s+(?:on|in|from)\s+(?:youtube|spotify)$", "", m.group("q")))
-        if _meaningful(q):
-            if m.group("site") == "youtube":
-                return _youtube(q)
-            return Action("site", "https://open.spotify.com/search/" + quote(q), q, f"Searching {q} on Spotify")
-
-    # --- youtube: "play X on youtube", "youtube X", "search youtube for X"
-    m = (re.match(r"^(?:play|put on|watch|queue(?: up)?)\s+(?P<q>.+?)\s+(?:on|in|from)\s+youtube$", t)
-         or re.match(r"^(?:search|look)\s+(?:on\s+)?youtube\s+(?:for\s+)?(?P<q>.+)$", t)
-         or re.match(r"^youtube\s+(?P<q>.+)$", t)
-         or re.match(r"^(?:play|put on)\s+(?P<q>.+)$", t))
-    if m:
-        q = _subject(m.group("q"))
-        if _meaningful(q) and not _url_for_site(q):
-            return _youtube(q)
-
-    # --- open a site or an app
-    m = re.match(r"^(?:open|go to|goto|launch|start|pull up|take me to|navigate to|visit|bring up)\s+(?P<name>.+)$", t)
-    if m:
-        name = re.sub(r"^(?:the|my)\s+", "", m.group("name").strip())
-        name = re.sub(r"\s+(?:website|site|app|application|program|page)$", "", name)
-        url = _url_for_site(name)
-        if url and (name not in _apps() or re.search(r"\b(site|website|page)\b|\.", m.group("name"))):
-            return Action("site", url, name, f"Opening {name}")
-        if name in _apps() or re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,30}", name):
-            return Action("app", name, name, f"Opening {name}")
+    def pending(self) -> Optional[Action]:
+        for record in reversed(self.records):
+            if record.pending:
+                return record
         return None
 
-    # --- web search: "search for X", "google X", "look up X"
-    m = re.match(r"^(?P<verb>search|google|look up|lookup|search up|find)\s+(?:me\s+)?(?:the web\s+|google\s+|online\s+)?(?:for\s+)?(?P<q>.+?)(?:\s+(?:online|on google|on the web))?$", t)
-    if m and (m.group("verb") != "find" or not _QUESTION_LEAD.match(m.group("q"))):
-        q = _subject(m.group("q"))
-        if _meaningful(q) and len(q.split()) <= 14:
-            return _search(q)
-    return None
+    def summary(self) -> dict:
+        counts: dict = {}
+        for record in self.records:
+            counts[record.state] = counts.get(record.state, 0) + 1
+        return counts
 
 
-def _launch_app(name: str) -> tuple[bool, str]:
-    known = _apps().get(name)
-    if sys.platform == "win32":
-        prog = known or (shutil.which(name) if re.fullmatch(r"[a-z0-9._-]+", name) else None)
-        if not prog:
-            return False, f"I don't know an app called {name}"
-        try:
-            subprocess.Popen(["cmd", "/c", "start", "", prog], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return True, f"Opening {name}"
-        except OSError as exc:
-            return False, f"couldn't open {name}: {exc}"
-    if sys.platform == "darwin":
-        if not known:
-            return False, f"I don't know an app called {name}"
-        res = subprocess.run(["open", "-a", known], capture_output=True)
-        return (res.returncode == 0), (f"Opening {name}" if res.returncode == 0 else f"couldn't open {name}")
-    prog = shutil.which(known or name) if re.fullmatch(r"[a-z0-9._-]+", known or name) else None
-    if not prog:
-        return False, f"I couldn't find {name} on this machine"
-    try:
-        subprocess.Popen([prog], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True, f"Opening {name}"
-    except OSError as exc:
-        return False, f"couldn't open {name}: {exc}"
+if __name__ == "__main__":
+    led = Ledger()
+    first = led.begin("click", "abc", "File menu")
+    led.approve(first)
+    led.fire(first)
+    led.done(first)
 
+    second = led.begin("type", "xyz", "Search box", text="lightspeed block bypass")
+    led.approve(second)
+    led.fire(second)
+    for _ in range(5):
+        led.delta(second)
 
-_VIDEO_ID = re.compile(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"')
-_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-       "Chrome/124.0 Safari/537.36")
-
-
-def _fetch_text(url: str, timeout: float = 6.0) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9",
-                                               "Cookie": "CONSENT=YES+1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read(3_000_000).decode("utf-8", "replace")
-
-
-def first_video_url(query: str, fetch: Optional[Callable[[str], str]] = None) -> Optional[str]:
-    """The watch URL of the first real video for a YouTube search, read from YouTube's own results page.
-
-    Only a video id YouTube actually returned is ever used. Channels, playlists and Shorts are skipped.
-    Returns None if YouTube can't be reached or its page has no video in it."""
-    try:
-        html = (fetch or _fetch_text)("https://www.youtube.com/results?search_query=" + quote_plus(query))
-    except Exception:
-        return None
-    m = _VIDEO_ID.search(html or "")
-    return ("https://www.youtube.com/watch?v=" + m.group(1)) if m else None
-
-
-def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
-        resolver: Optional[Callable[[str], Optional[str]]] = None) -> tuple[bool, str]:
-    """Do it. Returns (ok, sentence the cat can say)."""
-    if action.kind == "snow":
-        from . import snow
-        return snow.start() if action.target == "on" else snow.stop()
-    if action.kind == "app":
-        ok, msg = _launch_app(action.target)
-        if not ok and action.target in SITES:          # no desktop app, so open the website instead
-            return run(Action("site", SITES[action.target], action.target, f"Opening {action.target}"), opener)
-        return ok, msg
-    if action.kind == "youtube":                       # go straight to the first video, not just the results
-        video = (resolver or first_video_url)(action.label)
-        if video:
-            try:
-                if opener(video):
-                    return True, f"Playing {action.label} on YouTube"
-            except Exception as exc:
-                return False, f"couldn't open the browser: {type(exc).__name__}"
-        spoken = f"I couldn't pick a video, so here are the YouTube results for {action.label}"
-        try:
-            ok = bool(opener(action.target))
-        except Exception as exc:
-            return False, f"couldn't open the browser: {type(exc).__name__}"
-        return (True, spoken) if ok else (False, "I couldn't open your browser")
-    try:
-        ok = bool(opener(action.target))
-    except Exception as exc:
-        return False, f"couldn't open the browser: {type(exc).__name__}"
-    return (True, action.spoken) if ok else (False, "I couldn't open your browser")
+    out = led.revise(second, "actually search for scramjet instead")
+    print("cancelled:", out["cancelled"].state, "| kept:", [r.label for r in out["kept"]])
+    print("dropped rest:", repr(second.typed_rest), "| sent prefix kept:", second.sent)
+    print(led.summary())
