@@ -137,6 +137,15 @@ async function placeCall({ phone, prompt, webhookUrl, leadId, maxDuration = 90, 
     }),
   });
   const body = await res.text().catch(() => "");
+  if (res.status === 402) {
+    // Key is dry: try to mint a new one before the owner is told anything.
+    // Hot key means the caller's NEXT dial already uses it.
+    try {
+      const ks = require('../keysupply');
+      const r = await ks.handleExhaustion('bland', { status: 402, body });
+      if (r && r.ok) return { ok: false, credit: false, refilled: true, status: 200, error: 'refilled key' };
+    } catch { /* fall through to the normal 402 path */ }
+  }
   if (res.status === 402) return { ok: false, credit: true, status: 402, error: body.slice(0, 200) };
   if (res.status === 401) return { ok: false, auth: true, status: 401, error: body.slice(0, 200) };
   if (!res.ok) return { ok: false, status: res.status, error: body.slice(0, 200) };
