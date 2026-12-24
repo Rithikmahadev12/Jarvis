@@ -392,6 +392,10 @@ app.get("/api/build/model/:uid", async (req, res) => {
 app.use("/build-cache", express.static(Build.CACHE_DIR));
 app.use("/sites", express.static(SiteBuilder.SITES_DIR));
 
+// Site enquiry form. The preview pages post here; every submission is stored
+// before any mail leaves, so a dead business address never loses the message.
+app.use("/api/form", require("./routes/form"));
+
 // GET /api/sites/:slug/download — zip a built site back up for the user.
 app.get("/api/sites/:slug/download", async (req, res) => {
   const slug = String(req.params.slug || "").replace(/[^a-zA-Z0-9_-]/g, "");
