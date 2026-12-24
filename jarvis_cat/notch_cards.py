@@ -19,6 +19,7 @@ PAD = 12
 RADIUS = 14
 
 TILE_LABELS = {
+    "face": "Found",
     "note": "Note",
     "clip": "Clips",
     "media": "Now playing",
@@ -78,7 +79,26 @@ def render(canvas, model, width: int = 0, height: int = 0, tiles: list[str] | No
                     fill="#1b1b22" if not active else "#23233a", outline=ACCENT if active else "")
         canvas.create_text(r["x"] + r["w"] / 2, r["y"] + 16, text=TILE_LABELS.get(r["name"], r["name"]), fill=FG, font=("Segoe UI", 9, "bold"))
 
-        if r["name"] == "note":
+        if r["name"] == "face":
+            f = getattr(model, "face", None) or {}
+            if not f:
+                canvas.create_text(r["x"] + 8, r["y"] + 34, anchor="nw", width=r["w"] - 12,
+                                   text="nothing in view", fill=MUTED, font=("Segoe UI", 9))
+            else:
+                score = f.get("score")
+                head = f"{round(score * 100)}% match" if score is not None else "watching"
+                canvas.create_text(r["x"] + 8, r["y"] + 34, anchor="nw", text=head,
+                                   fill=ACCENT if score is not None else MUTED, font=("Segoe UI", 9, "bold"))
+                if f.get("phrase"):
+                    canvas.create_text(r["x"] + 8, r["y"] + 48, anchor="nw", width=r["w"] - 12,
+                                       text=str(f["phrase"])[:90], fill=FG, font=("Segoe UI", 8))
+                if f.get("place"):
+                    canvas.create_text(r["x"] + 8, r["y"] + 74, anchor="nw", width=r["w"] - 12,
+                                       text=str(f["place"])[:70], fill=MUTED, font=("Segoe UI", 8))
+                if f.get("gevUrl"):
+                    canvas.create_text(r["x"] + 8, r["y"] + r["h"] - 14, anchor="nw", text="open map",
+                                       fill=ACCENT, font=("Segoe UI", 8))
+        elif r["name"] == "note":
             canvas.create_text(r["x"] + 8, r["y"] + 34, anchor="nw", width=r["w"] - 16,
                                text=(model.note or "click, then type")[:160], fill=FG if model.note else MUTED, font=("Segoe UI", 9))
         elif r["name"] == "clip":

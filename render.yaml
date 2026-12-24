@@ -6,5 +6,16 @@ services:
     buildCommand: npm install
     startCommand: npm start
     envVars:
+      # GEV refuses to boot under 24.14, so the whole service runs on 24.14.1.
       - key: NODE_VERSION
-        value: 20.18.0
+        value: 24.14.1
+      # God's Eye View is cloned and installed on first use, so git has to be
+      # on the box and NODE_VERSION above must satisfy its >=24.14 engine check.
+      - key: GEV_ENABLED
+        value: "1"
+      - key: GEV_DIR
+        value: /opt/render/project/data/gev
+      - key: GEV_BOOT_MS
+        value: "180000"
+      - key: GEV_IDLE_MS
+        value: "300000"

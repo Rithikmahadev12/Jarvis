@@ -173,4 +173,90 @@ function markDialled(id, callId) {
   return true;
 }
 
-module.exports = { request, message, parseChoice, decide, pending, get, byLead, noteEnquiry, markDialled, CHOICES };
+// ═══════════════════════════════════════════════════════════════
+// FACE WATCH — a third kind, kept in its own store
+//
+// source "face": a photo came in and a descriptor was written from it. The
+// question is yes/no, not call/email/skip, so the store is separate and the
+// two vocabularies cannot parse each other's words. Nothing watches until a
+// yes is on the record.
+// ═══════════════════════════════════════════════════════════════
+
+const WATCH_STORE = path.join(DATA_DIR, "face-approvals.json");
+
+function readWatches() {
+  try { return JSON.parse(fs.readFileSync(WATCH_STORE, "utf8")); } catch { return []; }
+}
+function writeWatches(list) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  try { fs.writeFileSync(WATCH_STORE, JSON.stringify(list.slice(-200), null, 2)); } catch { /* non-fatal */ }
+}
+
+/** requestWatch({ subjectId, descriptor, phrase, place, point, source }) */
+function requestWatch(input = {}) {
+  const subjectId = clean(input.subjectId, 64);
+  if (!subjectId) return { ok: false, reason: "no subject" };
+  if (!input.descriptor || typeof input.descriptor !== "object") return { ok: false, reason: "no descriptor" };
+
+  const all = readWatches();
+  const open = all.find((r) => r.subjectId === subjectId && r.status === "pending");
+  const rec = open || {
+    id: crypto.randomBytes(5).toString("hex"), subjectId, status: "pending",
+    chosen: "", createdAt: new Date().toISOString(),
+  };
+  Object.assign(rec, {
+    phrase: clean(input.phrase, 200),
+    descriptor: input.descriptor,
+    place: clean(input.place, 200),
+    point: input.point && Number.isFinite(Number(input.point.lat))
+      ? { lat: Number(input.point.lat), lon: Number(input.point.lon) } : null,
+    source: clean(input.source, 24),
+    updatedAt: new Date().toISOString(),
+  });
+  if (!open) all.push(rec);
+  writeWatches(all);
+  return { ok: true, id: rec.id, request: rec };
+}
+
+/** The WhatsApp question. Same shape for every surface. */
+function watchMessage(rec) {
+  const lines = ["Picked someone up in that photo."];
+  if (rec.phrase) lines.push("", `Looking for: ${rec.phrase}`);
+  if (rec.place) lines.push("", `Place: ${rec.place}`);
+  lines.push("", `Keep watching in the background? Reply "yes ${rec.id}" or "no ${rec.id}".`);
+  if (rec.place) lines.push(`(yes runs it until a match, the runtime cap, or "stop watching".)`);
+  return lines.join("\n");
+}
+
+/** "yes ab12cd34" / "no" / "keep watching" → { choice, ids, all } or null. */
+function parseWatch(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
+  const m = t.match(/^(yes|y|yeah|yep|sure|ok|okay|keep watching|go|do it|no|n|nope|nah|one look(?: only)?)(?:\s|[,:-]|$)(.*)$/);
+  if (!m) return null;
+  const choice = /^(no|n|nope|nah|one look)/.test(m[1]) ? "no" : "yes";
+  const ids = (m[2] || "").replace(/[,.&]/g, " ").split(/\s+/)
+    .filter((tok) => /^[0-9a-f]{6,10}$/.test(tok));
+  return { choice, ids, all: !ids.length };
+}
+
+function pendingWatches() { return readWatches().filter((r) => r.status === "pending"); }
+function latestWatch() { const all = pendingWatches(); return all[all.length - 1] || null; }
+
+/** decideWatch({ id, choice }) → { ok, record, twice } or { ok:false, error }. */
+function decideWatch({ id, choice } = {}) {
+  if (!["yes", "no"].includes(String(choice))) return { ok: false, error: "answer yes or no" };
+  const all = readWatches();
+  const rec = all.find((r) => r.id === id);
+  if (!rec) return { ok: false, error: "no watch request with that id" };
+  if (rec.status !== "pending") return { ok: true, record: rec, twice: true };
+  rec.status = choice === "yes" ? "approved" : "declined";
+  rec.chosen = choice;
+  rec.decidedAt = new Date().toISOString();
+  writeWatches(all);
+  return { ok: true, record: rec };
+}
+
+module.exports = {
+  request, message, parseChoice, decide, pending, get, byLead, noteEnquiry, markDialled, CHOICES,
+  requestWatch, watchMessage, parseWatch, decideWatch, pendingWatches, latestWatch,
+};

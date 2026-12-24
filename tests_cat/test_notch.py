@@ -94,7 +94,7 @@ class Config(unittest.TestCase):
 
     def test_defaults_fill_in_missing_peek_and_tiles(self):
         cfg = notch_mod.load_config(self.dir)
-        self.assertEqual(cfg["notch"]["tiles"], ["note", "clip", "media", "drop"])
+        self.assertEqual(cfg["notch"]["tiles"], ["face", "note", "clip", "media", "drop"])
         self.assertIn("peek_ms", cfg["notch"])
 
 

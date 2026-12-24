@@ -702,6 +702,28 @@ async function pollLoop(account) {
 
         console.log(`[WA-POLLER] Message for ${userKey}: "${String(text).slice(0, 60)}"`);
 
+        // FACE: a photo with an asking word starts the person-finder, and yes/no/
+        // "stop watching" are answered here so the engine never sees them.
+        try {
+          const Face = require("./face");
+          if (photoBase64 && Face.isLook(text)) {
+            const looked = await Face.start({ image: photoBase64, source: "whatsapp", text, to: replyTo, apiKey: whatsappApiKey });
+            await Sender.sendText(whatsappApiKey, looked.ok ? looked.message : `Could not read that photo: ${looked.reason}`, replyTo)
+              .catch(e => console.error(`[FACE] send failed: ${e.message}`));
+            continue;
+          }
+          const answered = await Face.answer({ text });
+          if (answered.handled) {
+            if (answered.reply) {
+              await Sender.sendText(whatsappApiKey, answered.reply, replyTo)
+                .catch(e => console.error(`[FACE] send failed: ${e.message}`));
+            }
+            continue;
+          }
+        } catch (e) {
+          console.log(`[FACE] hook skipped: ${e.message}`);
+        }
+
         const setup = await SetupFlow.handleSetupFlow(whatsappApiKey, text);
         if (setup.handled) {
           if (setup.reply) {

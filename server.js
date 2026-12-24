@@ -395,6 +395,7 @@ app.use("/sites", express.static(SiteBuilder.SITES_DIR));
 // Site enquiry form. The preview pages post here; every submission is stored
 // before any mail leaves, so a dead business address never loses the message.
 app.use("/api/form", require("./routes/form"));
+app.use("/api/face", require("./routes/face"));
 
 // GET /api/sites/:slug/download — zip a built site back up for the user.
 app.get("/api/sites/:slug/download", async (req, res) => {
