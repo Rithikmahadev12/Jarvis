@@ -12,16 +12,25 @@ second toolchain to sign. Transparency is a colour key on a borderless topmost
 window: no alpha blending, so edges are hard — the round corners are drawn, not
 blended.
 
-The geometry functions carry no Tk so they test headless.
+It runs in its own process (Tk wants its own main loop, the app is Qt) and takes
+one command per line on stdin: show, open, hide, quit, refresh. Esc and a click
+outside the island dismiss it, and it hides itself after autohide_ms unless the
+pointer is resting on it.
+
+The geometry and command functions carry no Tk so they test headless.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import queue
+import re
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Optional
 
 # ── states ─────────────────────────────────────────────────────────────────────
 
@@ -39,6 +48,9 @@ _TOP_INSET = 0
 _SLIDE_MS = 220
 
 TRANSPARENT = "#010203"  # colour key, never used in the UI itself
+
+VK_LBUTTON = 0x01
+VK_ESCAPE = 0x1B
 
 
 def smooth(t: float) -> float:
@@ -82,6 +94,41 @@ def slide_frames(screen_w: int, screen_h: int, from_state: str, to_state: str, s
     return [geometry(screen_w, screen_h, to_state, i / steps, from_state) for i in range(steps + 1)]
 
 
+def inside(rect: Optional[dict], x: int, y: int) -> bool:
+    if not rect or rect["w"] <= 0 or rect["h"] <= 0:
+        return False
+    return rect["x"] <= x <= rect["x"] + rect["w"] and rect["y"] <= y <= rect["y"] + rect["h"]
+
+
+def should_dismiss(rect: Optional[dict], x: int, y: int) -> bool:
+    """A click at (x, y) landed outside the island, so the island gets out of the way."""
+    return not inside(rect, x, y)
+
+
+# ── spoken / typed commands ────────────────────────────────────────────────────
+
+_ON = ("turn on", "show", "hide", "disable", "enable", "bring back", "open", "close")
+_OFF_WORDS = ("turn off", "hide", "close", "disable")
+_ON_WORDS = ("turn on", "show", "enable", "bring back", "open")
+
+_NOTCH = re.compile(
+    r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:please )?(turn on|turn off|show|hide|disable|enable|bring back|open|close)"
+    r"(?: me)?(?: the| your)? notch(?: mode)?(?: please)?[.!]?$", re.I)
+
+
+def parse_command(text: str) -> Optional[bool]:
+    """True = turn the notch on, False = off, None = not about the notch."""
+    m = _NOTCH.match((text or "").strip())
+    if not m:
+        return None
+    verb = m.group(1).lower()
+    if verb in _OFF_WORDS:
+        return False
+    if verb in _ON_WORDS:
+        return True
+    return None
+
+
 # ── config ─────────────────────────────────────────────────────────────────────
 
 DEFAULT_CONFIG = {
@@ -89,6 +136,7 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "peek_ms": 1800,
         "autohide": True,
+        "autohide_ms": 6000,
         "tiles": ["note", "clip", "media", "drop"],
     }
 }
@@ -165,14 +213,19 @@ class NotchWindow:
         self._tk = None
         self._win = None
         self._canvas = None
-        self._hide_job = None
+        self._entry = None
+        self._rect: dict | None = None
+        self._rects: list[dict] = []
+        self._timers: list[str] = []
+        self._jobs: queue.Queue = queue.Queue()
+        self._clicks: dict[str, bool] = {"esc": False, "lmb": False}
+        self._running = True
 
     # --- lifecycle -------------------------------------------------------
     def run(self):  # pragma: no cover - needs a display
         import tkinter as tk
 
         self._tk = tk
-        screen_w = self._win.winfo_screenwidth() if self._win else 0
         self._win = tk.Tk()
         self._win.overrideredirect(True)
         self._win.attributes("-topmost", True)
@@ -183,33 +236,153 @@ class NotchWindow:
         self._win.configure(bg=TRANSPARENT)
         self._canvas = tk.Canvas(self._win, bg=TRANSPARENT, highlightthickness=0)
         self._canvas.pack(fill="both", expand=True)
+        self._canvas.bind("<Button-1>", self._click)
+        self._win.bind("<Escape>", lambda _e: self.dismiss())
         self._draw()
-        self._win.mainloop()
+        self._win.withdraw()
 
+        threading.Thread(target=self._read_stdin, daemon=True).start()
+        self._win.after(40, self._pump)
+        self._win.after(60, self._poll_input)
+        try:
+            self._win.mainloop()
+        finally:
+            self._running = False
+
+    def _read_stdin(self):  # pragma: no cover - needs the child process
+        for line in sys.stdin:
+            word = line.strip().lower()
+            if word:
+                self._jobs.put(word)
+            if word == "quit":
+                return
+
+    def _pump(self):  # pragma: no cover
+        """Drain stdin commands on the Tk thread."""
+        if not self._running:
+            return
+        try:
+            while True:
+                word = self._jobs.get_nowait()
+                if word == "quit":
+                    self._close()
+                    return
+                if word in ("show", "wake"):
+                    self.wake()
+                elif word == "open":
+                    self.open()
+                elif word == "hide":
+                    self.dismiss()
+                elif word == "refresh":
+                    self._draw()
+        except queue.Empty:
+            pass
+        if self._running:
+            self._win.after(40, self._pump)
+
+    def _poll_input(self):  # pragma: no cover
+        """Global Esc and left click, since a borderless window never holds focus."""
+        if not self._running or self.model.state == HIDDEN:
+            self._clicks.update(esc=self._down(VK_ESCAPE), lmb=self._down(VK_LBUTTON))
+        else:
+            esc = self._down(VK_ESCAPE)
+            if esc and not self._clicks["esc"]:
+                self.dismiss()
+            lmb = self._down(VK_LBUTTON)
+            if lmb and not self._clicks["lmb"]:
+                if should_dismiss(self._rect, self._win.winfo_pointerx(), self._win.winfo_pointery()):
+                    self.dismiss()
+            self._clicks.update(esc=esc, lmb=lmb)
+        if self._running:
+            self._win.after(60, self._poll_input)
+
+    @staticmethod
+    def _down(vk: int) -> bool:  # pragma: no cover
+        if not sys.platform.startswith("win"):
+            return False
+        try:
+            import ctypes
+            return bool(ctypes.windll.user32.GetAsyncKeyState(vk) & 0x8000)
+        except Exception:
+            return False
+
+    # --- states ----------------------------------------------------------
     def wake(self):  # pragma: no cover - needs a display
         """Called on the wake word: peek, then open if nobody dismissed it."""
         if not is_enabled(self.root_dir):
             return
+        self._clear_timers()
+        if not self._win.state() == "normal":
+            self._win.deiconify()
         self._slide(PEEK)
-        if self._tk:
-            self._hide_job = self._tk.after(int(load_config(self.root_dir)["notch"]["peek_ms"]), self.open)
+        self._after(int(load_config(self.root_dir)["notch"]["peek_ms"]), self.open)
 
     def open(self, tile: str | None = None):  # pragma: no cover
+        if self.model.state == HIDDEN:
+            self._win.deiconify()
         self._slide(OPEN, tile)
+        self._schedule_autohide()
 
     def dismiss(self):  # pragma: no cover
+        self._clear_timers()
+        self._close_entry()
+        if self.model.state == HIDDEN:
+            return
         self._slide(HIDDEN)
+        if self._win:
+            self._win.after(_SLIDE_MS + 40, self._park)
 
+    def _park(self):  # pragma: no cover
+        if self.model.state == HIDDEN and self._win:
+            self._win.withdraw()
+
+    def _schedule_autohide(self):  # pragma: no cover
+        cfg = load_config(self.root_dir)["notch"]
+        if not cfg.get("autohide", True):
+            return
+        self._clear_timers()
+        self._after(int(cfg.get("autohide_ms", 6000)), self._maybe_hide)
+
+    def _maybe_hide(self):  # pragma: no cover
+        if self.model.state != OPEN or not self._win:
+            return
+        if inside(self._rect, self._win.winfo_pointerx(), self._win.winfo_pointery()):
+            self._after(1200, self._maybe_hide)
+            return
+        self.dismiss()
+
+    def _after(self, ms: int, fn):  # pragma: no cover
+        if self._tk:
+            self._timers.append(self._tk.after(int(ms), fn))
+
+    def _clear_timers(self):  # pragma: no cover
+        for job in self._timers:
+            try:
+                (self._tk or sys.modules["tkinter"]).after_cancel(job)
+            except Exception:
+                pass
+        self._timers.clear()
+
+    def _close(self):  # pragma: no cover
+        if self._win:
+            self._win.destroy()
+
+    # --- drawing ---------------------------------------------------------
     def _slide(self, state: str, tile: str | None = None):  # pragma: no cover
         with self._lock:
             from_state = self.model.state
-            self.model.show(state, tile)
-        for rect in slide_frames(self._screen_w(), self._screen_h(), from_state, state):
+        self.model.show(state, tile)
+        # Hidden is reached from either state; Tk has no compositor, so step it.
+        steps = max(1, len(slide_frames(0, 0, from_state, state)) - 1)
+        for i in range(steps + 1):
+            rect = geometry(self._screen_w(), self._screen_h(), state, i / steps, from_state)
             self._place(rect)
-            if self._tk:
-                self._tk.update_idletasks()
-                time.sleep(_SLIDE_MS / 1000 / 8)
-        self._draw()
+            self._draw(rect)
+            try:
+                self._win.update_idletasks()
+            except Exception:
+                pass
+            time.sleep(_SLIDE_MS / 1000 / steps)
 
     def _screen_w(self) -> int:  # pragma: no cover
         return self._win.winfo_screenwidth() if self._win else 1920
@@ -221,22 +394,85 @@ class NotchWindow:
         rect = clamp_rect(rect, self._screen_w(), self._screen_h())
         if self._win:
             self._win.geometry(f"{rect['w']}x{rect['h']}+{rect['x']}+{rect['y']}")
+            self._rect = rect
 
-    def _draw(self):  # pragma: no cover
+    def _draw(self, rect: dict | None = None):  # pragma: no cover
         from .notch_cards import render
 
         if not self._canvas:
             return
         self._canvas.delete("all")
-        render(self._canvas, self.model)
+        tiles = load_config(self.root_dir)["notch"].get("tiles") or []
+        r = rect or self._rect or {}
+        self._rects = render(self._canvas, self.model, int(r.get("w", 0)), int(r.get("h", 0)), tiles) or []
+
+    # --- clicks ----------------------------------------------------------
+    def _click(self, event):  # pragma: no cover
+        from .notch_cards import hit_test
+
+        if self.model.state == PEEK:
+            self.open()
+            return
+        name = hit_test(event.x, event.y, self._rects)
+        if not name:
+            return
+        self.model.tile = name
+        if name == "note":
+            self._open_entry()
+        elif name == "clip":
+            self._grab_clip()
+        self._draw()
+        self._schedule_autohide()
+
+    def _grab_clip(self):  # pragma: no cover
+        try:
+            text = self._win.clipboard_get()
+        except Exception:
+            return
+        text = (text or "").strip()
+        if text:
+            self.model.clips = ([text] + self.model.clips)[:5]
+
+    def _open_entry(self):  # pragma: no cover
+        if self._entry or not self._canvas:
+            return
+        self._close_entry()
+        self._entry = self._tk.Entry(self._win, bg="#1b1b22", fg="#f2f2f5", insertbackground="#f2f2f5",
+                                    relief="flat", font=("Segoe UI", 9))
+        pad = 8
+        w = max(120, (self._rect or {}).get("w", 300) - pad * 2)
+        self._canvas.create_window(pad, 60, anchor="nw", window=self._entry, width=w, height=22)
+        self._entry.insert(0, self.model.note)
+        self._entry.focus_force()
+        self._entry.bind("<Return>", lambda _e: self._save_note())
+        self._entry.bind("<Escape>", lambda _e: self._close_entry())
+
+    def _save_note(self):  # pragma: no cover
+        if self._entry:
+            self.model.note = self._entry.get()[:400]
+        self._close_entry()
+        self._draw()
+
+    def _close_entry(self):  # pragma: no cover
+        if self._entry:
+            try:
+                self._entry.destroy()
+            except Exception:
+                pass
+            self._entry = None
 
 
 # ── tray / cli entry ──────────────────────────────────────────────────────────
 
 
-def toggle() -> bool:
-    return set_enabled(not is_enabled())
+def toggle(root: str | None = None) -> bool:
+    return set_enabled(not is_enabled(root), root)
+
+
+def main() -> int:  # pragma: no cover
+    NotchWindow().run()
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover
-    NotchWindow().run()
+    raise SystemExit(main())

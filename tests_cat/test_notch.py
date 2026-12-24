@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from jarvis_cat import notch as notch_mod
 from jarvis_cat import notch_cards as cards
+from jarvis_cat import notch_host
 
 
 class Geometry(unittest.TestCase):
@@ -104,6 +105,78 @@ class Model(unittest.TestCase):
         self.assertEqual(m.show(notch_mod.OPEN, "clip"), notch_mod.OPEN)
         self.assertEqual(m.tile, "clip")
         self.assertEqual(m.hide(), notch_mod.HIDDEN)
+
+
+class Dismiss(unittest.TestCase):
+    """Esc and a click past the island both take it away; a click on it does not."""
+
+    def setUp(self):
+        self.island = notch_mod.geometry(1920, 1080, notch_mod.OPEN)
+
+    def test_a_point_on_the_island_keeps_it(self):
+        self.assertTrue(notch_mod.inside(self.island, self.island["x"] + 5, self.island["y"] + 5))
+        self.assertFalse(notch_mod.should_dismiss(self.island, 960, 30))
+
+    def test_a_click_below_it_dismisses(self):
+        self.assertTrue(notch_mod.should_dismiss(self.island, 960, 900))
+
+    def test_a_click_beside_it_dismisses(self):
+        self.assertTrue(notch_mod.should_dismiss(self.island, 5, 20))
+
+    def test_a_collapsed_island_dismisses_anywhere(self):
+        self.assertTrue(notch_mod.should_dismiss({"x": 0, "y": 0, "w": 0, "h": 0}, 0, 0))
+        self.assertTrue(notch_mod.should_dismiss(None, 0, 0))
+
+
+class Commands(unittest.TestCase):
+    def test_saying_turn_off_takes_it_away(self):
+        for words in ("turn off the notch", "hey jarvis turn off the notch", "hide your notch",
+                      "Jarvis, disable notch mode.", "close the notch"):
+            self.assertIs(notch_mod.parse_command(words), False, words)
+
+    def test_saying_turn_on_brings_it_back(self):
+        for words in ("turn on the notch", "hey jarvis show the notch", "enable notch mode",
+                      "bring back the notch"):
+            self.assertIs(notch_mod.parse_command(words), True, words)
+
+    def test_other_sentences_are_left_alone(self):
+        for words in ("", "show the cat", "turn off the lights", "what is on my screen"):
+            self.assertIsNone(notch_mod.parse_command(words), words)
+
+
+class Host(unittest.TestCase):
+    """The Qt side only owns a pipe, so it can be driven without a display."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.host = notch_host.NotchHost(self.dir)
+
+    def tearDown(self):
+        self.host.stop()
+
+    def test_sending_with_no_process_is_safe(self):
+        self.host.send("show")
+        self.assertIsNone(self.host.proc)
+
+    def test_switching_it_off_lands_in_the_config(self):
+        self.host.set_enabled(False)
+        self.assertFalse(notch_mod.is_enabled(self.dir))
+        self.assertTrue(self.host.toggle())
+
+    def test_wake_does_nothing_while_it_is_switched_off(self):
+        notch_mod.set_enabled(False, self.dir)
+        self.host.wake()
+        self.assertFalse(self.host.enabled())
+
+
+class Autohide(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def test_autohide_is_on_and_has_a_delay(self):
+        cfg = notch_mod.load_config(self.dir)["notch"]
+        self.assertTrue(cfg["autohide"])
+        self.assertGreaterEqual(cfg["autohide_ms"], 1500)
 
 
 if __name__ == "__main__":

@@ -20,8 +20,14 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--sensitivity", type=float, help="clap sensitivity, 1.0 default, higher is easier")
     ap.add_argument("--mic-device", help="sounddevice index or name")
     ap.add_argument("--test-mic", action="store_true", help="show a live mic meter to tune claps, then exit")
+    ap.add_argument("--notch-child", action="store_true", help="run only the notch island (internal)")
     ap.add_argument("--version", action="version", version=f"jarvis-cat {__version__}")
     args = ap.parse_args(argv)
+
+    if args.notch_child:
+        from . import notch
+        notch.main()
+        return 0
 
     cfg = config.load()
     if args.url:

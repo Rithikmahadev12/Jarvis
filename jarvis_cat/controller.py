@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, sysinfo, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch_host, sysinfo, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -147,6 +147,7 @@ class Controller(QObject):
         self.watch_timer = QTimer(self)
         self.watch_timer.timeout.connect(self._watch)
 
+        self.notch = notch_host.NotchHost(str(config.repo_root() or config.code_dir()))
         self.watcher = ScreenWatcher(cfg.get("watcher") or {}, self._cat_rects)
         self.watcher.settled.connect(self.on_screen_settled)
         self.settled_png_b64 = ""         # newest settled screen, waiting for the classifier step
@@ -310,6 +311,19 @@ class Controller(QObject):
         if self.wake and not self.session.active and not self.speaker.speaking:
             self.wake.feed(block)
 
+    def set_notch(self, on: bool) -> None:
+        """Turn the island on or off, from voice, the tray or the right-click menu."""
+        was = self.notch.enabled()
+        self.notch.set_enabled(on)
+        if bool(on) != was:
+            print(f"  notch   : {'on' if on else 'off'}")
+
+    def toggle_notch(self) -> None:
+        on = self.notch.toggle()
+        print(f"  notch   : {'on' if on else 'off'}")
+        if self.pet.isVisible():
+            self.say("Notch is up." if on else "Notch off.", 2600)
+
     def set_look(self, cat: bool) -> None:
         """Switch between the cat and plain Jarvis, and remember it."""
         was_visible = self.pet.isVisible()
@@ -398,6 +412,7 @@ class Controller(QObject):
             QTimer.singleShot(1000, self.start_conversation)
 
     def hide_cat(self) -> None:
+        self.notch.dismiss()
         self.session.end("hidden")
         for w in (self.bar, self.card, self.bubble):
             w.hide()
@@ -406,6 +421,7 @@ class Controller(QObject):
         self.pet.dismiss()
 
     def on_double_clap(self) -> None:
+        self.notch.wake()                         # hey jarvis and the clap both drop the island
         if self.speaker.speaking:                 # a clap shuts the cat up without leaving the conversation
             self.speaker.stop()
             self.session.resume()
@@ -428,6 +444,9 @@ class Controller(QObject):
         menu.addAction("Type to Jarvis", self.open_bar)
         menu.addAction("Teleport", self.pet.teleport)
         menu.addAction("Hide (clap twice to bring me back)", self.hide_cat)
+        menu.addSeparator()
+        menu.addAction("Turn the notch off" if self.notch.enabled() else "Turn the notch on",
+                       self.toggle_notch)
         menu.addSeparator()
         menu.addAction("Shut down", self.shutdown)
         menu.exec(pos)
@@ -479,6 +498,13 @@ class Controller(QObject):
         self.bar.activate()
 
     def submit(self, text: str, spoken: bool = False) -> None:
+        notch_on = notch.parse_command(text)
+        if notch_on is not None:
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self.set_notch(notch_on)
+            self.speak("Notch is up." if notch_on else "Notch off.")
+            return
         look = look_command(text)
         if look is not None:
             self.voice_turn = spoken or self.session.active
@@ -1145,6 +1171,7 @@ class Controller(QObject):
             return
         self.shutting_down = True
         print("\n  powering down…")
+        self.notch.stop()
         self.session.end("shutdown")
         self.coach.stop("shutdown")
         self.overlays.shutdown()
