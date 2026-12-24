@@ -79,3 +79,9 @@ compiled in.
 ## Where keys go
 
 All API keys (INFERWAY_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, E2B_API_KEY, ...) go in the repo-root `.env`, which is gitignored. `~/.jarvis-cat/.env` is read only when a frozen exe is started with no repo root beside it. The streaming hands brain (gemini-live) is opt-in: set `provider` under `hands` to `gemini-live`, and `live_model` if you want a model other than gemini-4-live.
+
+### Server address
+
+`JARVIS_URL` is baked into the exe at build time so a fresh install asks nobody anything. Locally it is read from the repo-root `.env`. CI has no `.env` — that is the point of gitignoring it — so the workflow reads the repository *variable* `vars.JARVIS_URL` instead. Set it once under Settings → Secrets and variables → Actions → Variables; a secret will not work, `vars.` only reads variables. Unset, the build warns and ships an exe that asks on first run.
+
+At run time the address resolves in this order and stops at the first hit: the process environment, the repo-root `.env`, `%LOCALAPPDATA%\JarvisApp\.env`, `launcher.json`, then the dialog.

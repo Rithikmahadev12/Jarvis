@@ -16,6 +16,9 @@ jobs:
           python-version: "3.11"
       - run: pip install . pyinstaller
       - run: python launcher/build.py
+        env:
+          # .env is gitignored, so the runner has none: the address comes from repo settings.
+          JARVIS_URL: ${{ vars.JARVIS_URL }}
       - run: Compress-Archive -Path dist/Jarvis -DestinationPath Jarvis-windows.zip
       - env:
           GH_TOKEN: ${{ github.token }}

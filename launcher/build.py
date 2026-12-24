@@ -13,7 +13,14 @@ utils.download_models(["hey_jarvis_v0.1"])
 
 
 def env_value(name: str) -> str:
-    """First value for name in the repo-root .env, or "". Only the address is baked, never keys."""
+    """Name from the environment, then from the repo-root .env, else "". Only the address is baked, never keys.
+
+    The environment wins so a CI runner can bake the address without a .env file, which is
+    gitignored and therefore never present on one.
+    """
+    from_env = os.environ.get(name, "").strip()
+    if from_env:
+        return from_env
     try:
         text = Path(".env").read_text(encoding="utf-8-sig")
     except OSError:
@@ -56,7 +63,8 @@ if url:
     args += ["--add-data", f"{baked}{os.pathsep}seed/launcher.json"]
     print(f"baking JARVIS_URL into the seed: {url}")
 else:
-    print("no JARVIS_URL in .env: the exe will ask for the address on first run")
+    print("no JARVIS_URL in the environment or .env: the exe will ask for the address on first run")
+    print("a CI build needs the repo variable vars.JARVIS_URL set, or it ships an exe that asks")
 
 # The template ships; the real .env does not, so a rebuild never overwrites local keys.
 if Path(".env.example").exists():
