@@ -1,0 +1,8 @@
+{
+  "name": "read_mutes",
+  "description": "List every WhatsApp notice that is currently muted, and until when. Use when the user asks what Jarvis is not texting them about, or asks what is muted.",
+  "args": { "type": "object", "properties": {} },
+  "flags": ["muteless"],
+  "example": "what are you not texting me about",
+  "generation": 1
+}

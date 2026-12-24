@@ -2037,6 +2037,62 @@ const TOOLS = [
   },
 ];
 
+// ── CAPABILITY LAYER ──────────────────────────────────────────
+// The schemas above stay hand-written. Tools living on disk as modules
+// (tools/builtin, tools/generated — see tools/CONTRACT.md) are merged into
+// TOOLS at boot instead, so a new capability is callable with no edit here.
+// Off entirely unless CAPABILITIES=1.
+let _capReady = null;
+function capabilitiesReady() {
+  if (process.env.CAPABILITIES !== "1") return Promise.resolve(TOOLS);
+  if (_capReady) return _capReady;
+  _capReady = (async () => {
+    try {
+      const Reg = require("./tools/registry");
+      await Reg.load({ quiet: true });
+      for (const t of Reg.list()) {
+        if (!TOOLS.some(x => x?.function?.name === t.function.name)) TOOLS.push(t);
+      }
+      console.log(`[CAPABILITIES] ${Reg.names().length} module(s) merged into TOOLS`);
+    } catch (e) {
+      console.warn("[CAPABILITIES] registry load failed:", e.message);
+    }
+    return TOOLS;
+  })();
+  return _capReady;
+}
+
+// Mute control from the brain, for phrasings the parser in mutes.js misses.
+TOOLS.push({
+  type: "function",
+  function: {
+    name: "mute_notice",
+    description: "Stop Jarvis texting the user about a kind of notice. Use when they say not to text them about something — earn reports, reminders, briefings, connection errors, and so on.",
+    parameters: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "What to mute, in the user's own words, e.g. 'the weekly earn report'." },
+        until: { type: "string", description: "Optional ISO datetime to mute until. Omit for 'until I say stop'." },
+      },
+      required: ["target"],
+    },
+  },
+});
+TOOLS.push({
+  type: "function",
+  function: {
+    name: "unmute_notice",
+    description: "Start texting the user about a notice again that was muted before. Use for 'start texting me about X again'.",
+    parameters: {
+      type: "object",
+      properties: {
+        target: { type: "string", description: "What to un-mute, in the user's own words. Use 'all' for everything." },
+      },
+      required: ["target"],
+    },
+  },
+});
+
 // ── TOOL-CALLING CHAT ──────────────────────────────────────────
 // The replacement for regex command routing: Groq reads the message,
 // decides for itself whether an action is needed and which one, and
@@ -2045,6 +2101,8 @@ const TOOLS = [
 async function chatWithTools({ message, userTitle = "Sir", memories = [], context = "", conversationHistory = [], executeTool, tz, tools: toolsOverride = null, systemPromptOverride = null, pickFrom = null }) {
   const T = userTitle || "Sir";
   if (BRAIN_QUESTION_RE.test(message)) return { reply: brainReport(T), toolCalls: [], usedTool: false };
+  // Make sure disk-backed capabilities are registered before anything scores them.
+  if (process.env.CAPABILITIES === "1") await capabilitiesReady();
   // Callers may pass a SMALL subset of tools (the full set is ~80 tools /
   // ~12k tokens, more than Groq's 8k-per-minute cap allows in one request).
   // An empty array means "plain chat, no tools" — routed to the hosted

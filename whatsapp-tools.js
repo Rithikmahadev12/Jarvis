@@ -24,6 +24,16 @@ const fs      = require("fs");
 const path    = require("path");
 const Manager = require("./whatsapp-manager");
 const Sender  = require("./whatsapp-send");
+const Mutes   = require("./mutes");
+
+// Capability registry (tools/registry.js). Optional so the app still boots
+// if the folder is missing, but it is the source of truth for tool policy
+// now — manifest flags replace the hand-maintained sets below.
+let _cap; // undefined = not tried, null = unavailable
+function capReg() {
+  if (_cap === undefined) { try { _cap = require("./tools/registry"); } catch (_) { _cap = null; } }
+  return _cap;
+}
 
 const DATA_DIR   = path.join(__dirname, "data");
 const STORE_FILE = path.join(DATA_DIR, "wa-reminders.json");
@@ -95,6 +105,12 @@ function allowedFor(account) {
   const isOwner = account.role === "owner";
   return (name) => {
     if (NEVER_ON_WHATSAPP.has(name) || WEB_ONLY.has(name)) return false;
+    // Registry tools carry their policy in the manifest instead of a table.
+    if (capReg() && capReg().has(name)) {
+      const f = capReg().flagsOf(name);
+      if (f.has("never") || f.has("screen")) return false;
+      return isOwner || !f.has("ownerOnly");
+    }
     return isOwner || NON_OWNER_TOOLS.has(name);
   };
 }
@@ -108,6 +124,10 @@ function allowedFor(account) {
  */
 function selectTools(account, message, allTools, max = 6) {
   const ok = allowedFor(account);
+  // Registry modules join the pool, so a new capability is selectable with
+  // no edit here. Descriptions are scored too (a manifest carries no keyword
+  // table) when the message matches no tool name.
+  const pool = (allTools || []).concat(capReg() ? capReg().list(ok) : []);
   const words = String(message || "").toLowerCase().match(/[a-z]{3,}/g) || [];
   const wanted = new Set();
   for (const w of words) {
@@ -118,16 +138,74 @@ function selectTools(account, message, allTools, max = 6) {
   if (!wanted.size) return [];
 
   const scored = [];
-  for (const t of allTools || []) {
+  for (const t of pool) {
     const name = t?.function?.name;
     if (!name || !ok(name)) continue;
     const parts = name.split("_").filter(x => x.length >= 3 && x !== "get" && x !== "set");
     let score = 0;
     for (const w of wanted) for (const part of parts) if (stemMatch(w, part)) score += 3;
+    if (!score && capReg() && capReg().has(name)) {
+      const desc = String(t?.function?.description || "").toLowerCase();
+      for (const w of wanted) if (w.length >= 4 && desc.includes(w)) score += 1;
+    }
     if (score) scored.push({ t, score });
   }
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, max).map(x => x.t);
+}
+
+// ── stock mute commands the brain can call directly ─────────────
+function applyMute(action, target, until) {
+  if (action === "unmute" && (!target || target === "all")) {
+    Mutes.unmuteAll();
+    return { reply: "Right — I'll text you about everything again." };
+  }
+  const parsed = Mutes.parse(`${action === "unmute" ? "start texting me about" : "don't text me about"} ${target || ""}`);
+  const id = parsed?.id;
+  if (!id) {
+    return {
+      reply: `Which one? I can mute: ${Mutes.IDS.join(", ")}.`,
+      pendingMute: { action, target },
+    };
+  }
+  if (action === "unmute") { Mutes.unmute(id); return { reply: `Back on — ${Mutes.labelOf(id)}.`, intent: "mute" }; }
+  Mutes.mute(id, until || null);
+  return {
+    reply: `Muted ${Mutes.labelOf(id)}${until ? ` until ${formatWhen(until)}` : " from now on"}. Say "start" and the name to bring it back.`,
+    intent: "mute",
+  };
+}
+
+/**
+ * Handle a plain-language mute command before the brain sees it.
+ * @returns {null|object} null when the message isn't a mute command.
+ */
+function handleCommand(text, account) {
+  const cmd = Mutes.parse(text);
+  if (!cmd) return null;
+  if (account && account.role !== "owner") {
+    return { reply: "Mute settings are the owner's, I'm afraid." };
+  }
+  if (cmd.action === "unmute" && cmd.all) return applyMute("unmute", "all");
+  if (cmd.id) {
+    if (cmd.action === "unmute") { Mutes.unmute(cmd.id); return { reply: `Back on — ${Mutes.labelOf(cmd.id)}.`, intent: "mute" }; }
+    Mutes.mute(cmd.id, cmd.until);
+    return {
+      reply: `Muted ${Mutes.labelOf(cmd.id)}${cmd.until ? ` until ${formatWhen(cmd.until)}` : " from now on"}. Say "start" and the name to bring it back.`,
+      intent: "mute",
+    };
+  }
+  if (cmd.target) {
+    const near = Object.entries(Mutes.NOTICES)
+      .filter(([, n]) => n.aliases.some(a => a.includes(cmd.target) || cmd.target.includes(a)))
+      .map(([id]) => id);
+    if (near.length === 1) return applyMute(cmd.action, near[0], cmd.until);
+    return {
+      reply: `Not sure which one you mean, ${account?.name || "Sir"}. I can mute: ${Mutes.IDS.join(", ")}.`,
+      intent: "mute",
+    };
+  }
+  return { reply: `Which one? I can mute: ${Mutes.IDS.join(", ")}.`, intent: "mute" };
 }
 
 // ── executor registered by server.js ─────────────────────────────
@@ -254,10 +332,24 @@ async function executeTool(name, args, { account, replyTo = null, rawMessage = "
     });
   }
 
+  if (name === "mute_notice" || name === "unmute_notice") {
+    return applyMute(name === "unmute_notice" ? "unmute" : "mute", args.target, args.until ? Date.parse(args.until) : null);
+  }
+
+  if (capReg() && capReg().has(name)) {
+    try {
+      const res = await capReg().run(name, args, { userKey: account.userKey, T, replyTo });
+      if (res && res.reply) return res;
+      return { reply: res ? String(res) : `${name} ran, ${T}.` };
+    } catch (e) {
+      return { reply: `"${name}" failed, ${T}: ${e.message}` };
+    }
+  }
+
   const native = handleNative(name, args, { account, T, replyTo });
   if (native) return native;
 
-  if (WEB_ONLY.has(name)) {
+  if (WEB_ONLY.has(name) || (capReg() && capReg().flagsOf(name).has("screen"))) {
     return { reply: `That one acts on a screen, ${T}, so it only works in the Jarvis web app — I can't do it from WhatsApp.` };
   }
 
@@ -294,6 +386,10 @@ async function deliverDue() {
 
       const account = Manager.getAccount(it.userKey);
       if (!account || !account.whatsappApiKey) { it.fired = true; changed = true; continue; }
+
+      // A muted notice stays queued — timers and reminders are separate ids.
+      const noticeId = it.type === "timer" ? "timers" : "reminders";
+      if (Mutes.isMuted(noticeId)) continue;
 
       const lateMs = now - it.dueAt;
       const lateNote = lateMs > 90_000 ? ` (sent ${formatDuration(lateMs)} late — Jarvis was restarting)` : "";
@@ -332,4 +428,4 @@ function startScheduler() {
   setTimeout(deliverDue, 20_000); // catch anything that came due while we were down
 }
 
-module.exports = { executeTool, setExecutor, startScheduler, selectTools, TIMEZONE };
+module.exports = { executeTool, setExecutor, startScheduler, selectTools, handleCommand, TIMEZONE };

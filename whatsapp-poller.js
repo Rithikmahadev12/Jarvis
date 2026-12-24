@@ -46,6 +46,7 @@ const Sender     = require("./whatsapp-send");
 const SetupFlow  = require("./whatsapp-setup-flow");
 const EarnReport = require("./whatsapp-earn-reporter");
 const Tools      = require("./whatsapp-tools");
+const ToolGen    = require("./tool-gen");
 
 // â”€â”€ lazy-load heavy modules â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 let _Groq = null;
@@ -487,6 +488,17 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   // routeSmallTalk intercepts greetings, rhetorical questions,
   // compliments, insults, life news, feelings â€” before the LLM runs.
   // This is what server.js uses for the web app. Now wired in here.
+  // 2b. MUTE COMMANDS -- "don't text me about this" is state, not a model
+  // call: the parser writes data/mutes.json and every sender checks it.
+  if (role === "owner" && text) {
+    const muteCmd = Tools.handleCommand(text, account);
+    if (muteCmd && muteCmd.reply) {
+      const line = sanitiseJarvisReply(muteCmd.reply);
+      pushHistory(userKey, "assistant", line);
+      return line;
+    }
+  }
+
   if (text && !photoBase64) {
     const tz      = Tools.TIMEZONE || null;
     const instant = getPersonality().routeSmallTalk(text, T, tz);
@@ -522,6 +534,22 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   })();
 
   const selectedTools = Tools.selectTools(account, text || "", Groq.TOOLS);
+  // Registry miss: no keyword matched. Compose two existing tools or write,
+  // check and register a new one rather than answering blind.
+  if (!selectedTools.length && process.env.CAPABILITIES === "1") {
+    try {
+      const healed = await ToolGen.miss(text || "", { userKey, T }, null,
+        (m) => Sender.sendText(apiKey, m, replyTo || null));
+      if (healed && healed.reply) {
+        const line = sanitiseJarvisReply(healed.reply);
+        pushHistory(userKey, "assistant", line);
+        return line;
+      }
+    } catch (e) {
+      console.warn("[CAPABILITIES] miss path failed:", e.message);
+    }
+  }
+
   const contextLine   = role === "owner" ? "(Owner account â€” full access)" : "";
   const waSystemPrompt = buildWaSystemPrompt(T, contextLine, nowStr, Tools.TIMEZONE, selectedTools.length > 0);
 

@@ -9,8 +9,11 @@
  * into the caller — a dead pager must not take the task loop down with it.
  */
 const express = require('express');
+const Mutes   = require('../mutes');
 
 const EVENTS = ['blocked', 'cause_confirmed', 'done', 'capped'];
+// Stable notice ids so "don't text me about this" reaches this route too.
+const EVENT_NOTICE = { blocked: 'proactive', cause_confirmed: 'deploys', done: 'proactive', capped: 'proactive' };
 const DEDUPE_MS = 90_000;
 const seen = new Map();
 
@@ -54,6 +57,10 @@ module.exports = (env = process.env) => {
     }
     if (!text || typeof text !== 'string') {
       return res.status(400).json({ ok: false, error: 'text required' });
+    }
+    const noticeId = req.body.notice || EVENT_NOTICE[event];
+    if (noticeId && Mutes.isMuted(noticeId)) {
+      return res.json({ ok: true, muted: true, notice: noticeId });
     }
     if (tooSoon(event)) {
       return res.json({ ok: true, deduped: true });

@@ -1,0 +1,1 @@
+{ "name": "broken_selftest", "description": "Fixture whose selftest fails.", "args": { "type": "object", "properties": {} }, "flags": [] }

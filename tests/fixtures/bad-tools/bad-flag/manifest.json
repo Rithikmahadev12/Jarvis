@@ -1,0 +1,1 @@
+{ "name": "bad_flag", "description": "Fixture with an unknown flag.", "args": { "type": "object", "properties": {} }, "flags": ["nonsense"] }

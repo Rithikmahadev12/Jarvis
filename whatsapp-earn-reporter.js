@@ -130,6 +130,15 @@ function formatReportMessage(account, weeklyData, ideaObj) {
 async function runWeeklyCheckForUser(account) {
   if (!account.earnEnabled) return;
   if (!account.whatsappApiKey) return;
+  // The owner can switch the weekly report off from WhatsApp ("don't text me
+  // about the earn report"). Still stamps the week so it doesn't re-fire.
+  let muted = false;
+  try { muted = require("./mutes").isMuted("earn-weekly"); } catch (_) {}
+  if (muted) {
+    try { Manager.setLastWeeklyReport(account.userKey, new Date().toISOString()); } catch (_) {}
+    console.log(`[WA-EARN] weekly report muted -- skipped ${account.name}`);
+    return;
+  }
 
   // Check if we already sent a report this week
   const lastReport = account.lastWeeklyReportAt ? new Date(account.lastWeeklyReportAt).getTime() : 0;

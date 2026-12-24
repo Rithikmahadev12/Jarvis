@@ -31,6 +31,8 @@ function _target() {
 
 async function deliver(items) {
   if (!items || !items.length) return;
+  // Respect the mute list: reminders are one notice id among many.
+  try { if (require("./mutes").isMuted("reminders")) return; } catch (_) {}
   const { apiKey, to } = _target();
   if (!apiKey) {
     console.warn("[WA-REMIND] reminder due, but there is no WhatsApp Agent key — leaving it to the web app");

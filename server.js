@@ -331,6 +331,15 @@ WhatsAppRoutes.mount(app);
 // Let WhatsApp use the exact same tool executor as the web app (timers, weather, email, earn, ...).
 require("./whatsapp-tools").setExecutor(executeAssistantTool);
 
+// Capability layer: load disk-backed tool modules (tools/builtin,
+// tools/generated) before the first message. Selftest-gated, so a broken
+// module is quarantined instead of loaded. CAPABILITIES=0 switches the layer off.
+if (process.env.CAPABILITIES === "1") {
+  require("./tools/registry").load()
+    .then((s) => console.log(`[CAPABILITIES] ready -- ${s.loaded.length} module(s)`))
+    .catch((e) => console.warn("[CAPABILITIES] load failed:", e.message));
+}
+
 // ═══════════════════════════════════════════════════════════════
 // ── COMMS
 // ═══════════════════════════════════════════════════════════════
@@ -2668,6 +2677,12 @@ app.post("/api/notify", (req, res) => {
   const { message, from, type } = req.body;
   if (!message) return res.status(400).json({ error: "Missing message" });
   console.log(`[NOTIFY] ${from || "Unknown"}: ${message}`);
+  // A muted notice id stops here too, not just at the WhatsApp senders.
+  try {
+    const Mutes = require("./mutes");
+    const noticeId = req.body.notice || "proactive";
+    if (Mutes.isMuted(noticeId)) return res.json({ ok: true, muted: true, notice: noticeId });
+  } catch (_) {}
   res.json({ ok: true, received: true });
 });
 

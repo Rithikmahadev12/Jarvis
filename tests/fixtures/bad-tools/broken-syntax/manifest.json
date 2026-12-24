@@ -1,0 +1,1 @@
+{ "name": "broken_syntax", "description": "Fixture with a syntax error.", "args": { "type": "object", "properties": {} }, "flags": [] }
