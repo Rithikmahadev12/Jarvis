@@ -110,6 +110,13 @@ class Update(unittest.TestCase):
 
 
 class Swap(unittest.TestCase):
+    def test_the_script_frees_the_folder_and_survives_a_failed_move(self):
+        script = launcher.swap_script(r"C:\apps\jarvis", r"C:\x\exe-next", 4242)
+        self.assertIn("Stop-Process", script)
+        self.assertLess(script.index("Stop-Process"), script.index("Move-Item"))
+        self.assertIn("swap.log", script)
+        self.assertIn(r"'C:\apps\jarvis\'", script)
+
     def test_the_script_waits_for_the_pid_and_moves_both_folders(self):
         script = launcher.swap_script(r"C:\apps\jarvis", r"C:\x\exe-next", 4242)
         self.assertIn("-Id 4242", script)

@@ -283,59 +283,67 @@ def url_candidates(cfg: dict | None = None) -> list:
     return out
 
 
-def probe_brain(url: str, timeout: float = 4.0) -> bool:
-    """Does this address actually have /api/chat? A bad request is the cheap test:
-    the route answers 400 Missing fields, a host without it answers 404. /health
-    alone is not enough — the wrong host on the same account answers it too."""
+def brain_status(url: str, timeout: float = 4.0) -> str:
+    """"ok" = /api/chat exists, "wrong" = it answered 404, "silent" = no proof either way.
+
+    A bad request is the cheap test: a real Jarvis answers 400 Missing fields. A
+    sleeping Render host is "silent", which is not the same thing as "wrong".
+    """
     import urllib.error
     import urllib.request
     target = _clean(url)
     if not target:
-        return False
+        return "silent"
     req = urllib.request.Request(target + "/api/chat", data=b"{}",
                                  headers={"Content-Type": "application/json",
                                           "User-Agent": "jarvis"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return getattr(r, "status", 200) in (200, 400, 422)
+            return "ok" if getattr(r, "status", 200) in (200, 400, 422) else "silent"
     except urllib.error.HTTPError as exc:
-        return exc.code in (400, 422)
+        if exc.code in (400, 422):
+            return "ok"
+        return "wrong" if exc.code == 404 else "silent"
     except Exception:
-        return False
+        return "silent"
+
+
+def probe_brain(url: str, timeout: float = 4.0) -> bool:
+    """Does this address actually have /api/chat?"""
+    return brain_status(url, timeout) == "ok"
 
 
 def resolve_url(cfg: dict | None = None) -> str:
-    """First candidate whose /api/chat exists, else the first that answers /health.
+    """First candidate whose /api/chat exists. Never one that said it has none.
 
-    A host that answers its health check without the chat route is the failure this
-    exists for: the exe sat on it and reported "no /api/chat" on every boot.
+    /health is not proof: the wrong host answers it too, and falling back to it
+    while the right one was still waking is how the exe ended up on mcujarvis.
     """
     candidates = url_candidates(cfg)
     configured = _clean((cfg or {}).get("server_url") or "")
-    for url in candidates:
-        if probe_brain(url):
-            if url != configured:
-                print(f"  server  : {url} has /api/chat; using it")
-            remember_url(url)
-            return url
-    # Render sleeps after a while idle; the request that wakes it can take half a
-    # minute, well past the quick probe. Give a hosted address one slow try.
-    for url in candidates:
-        if "onrender.com" in url and probe_brain(url, timeout=25.0):
-            if url != configured:
-                print(f"  server  : {url} has /api/chat (woke it); using it")
-            remember_url(url)
-            return url
-    for url in candidates:
-        if probe_url(url):
-            if url != configured:
-                print(f"  server  : {url} answered a health check; using it")
-            remember_url(url)
-            return url
-    if candidates:
-        print(f"  server  : nothing answered a health check ({len(candidates)} tried)")
-        return candidates[0]
-    return ""
+    wrong = set()
+    # quick pass, then one slow try per hosted address: a sleeping Render host
+    # takes about 30 s to answer the request that wakes it.
+    for timeout, hosted_only in ((4.0, False), (60.0, True)):
+        for url in candidates:
+            if url in wrong or (hosted_only and "onrender.com" not in url):
+                continue
+            state = brain_status(url, timeout=timeout)
+            if state == "wrong":
+                wrong.add(url)
+                print(f"  server  : {url} has no /api/chat; skipping it")
+            elif state == "ok":
+                if url != configured:
+                    print(f"  server  : {url} has /api/chat; using it")
+                remember_url(url)
+                return url
+    # Nothing proved itself. Keep one that never said 404, and do not remember it.
+    possible = [u for u in candidates if u not in wrong]
+    live = next((u for u in possible if probe_url(u)), "")
+    url = live or (possible[0] if possible else "")
+    print(f"  server  : no address proved /api/chat ({len(candidates)} tried); "
+          f"holding {url or 'none'}")
+    return url
 
 
 def load() -> dict:

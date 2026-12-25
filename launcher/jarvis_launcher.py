@@ -129,6 +129,9 @@ def ask_url() -> str:
     return (answer or "").strip().rstrip("/")
 
 
+WRONG_HOSTS: set = set()      # answered 404 on /api/chat during this launch
+
+
 def probe(url: str, timeout: float = 4.0) -> bool:
     """Does this address have /api/chat? A bad request is the cheap test: the route
     answers 400 Missing fields on a real Jarvis and 404 on anything else. /health
@@ -143,9 +146,16 @@ def probe(url: str, timeout: float = 4.0) -> bool:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return getattr(r, "status", 200) in (200, 400, 422)
     except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            WRONG_HOSTS.add(url)
         return exc.code in (400, 422)
     except Exception:
         return False
+
+
+def unproven(order: list) -> str:
+    """Nothing answered: hold the first address that did not say 404 (it may be asleep)."""
+    return next((u for u in order if u not in WRONG_HOSTS), "")
 
 
 def last_good() -> str:
@@ -195,7 +205,7 @@ def candidates(cfg: dict) -> list:
 
 
 def pick(cfg: dict, tries: list | None = None) -> str:
-    """First address that answers /health. `tries` lets a later call skip what already failed."""
+    """First address that has /api/chat. `tries` lets a later call skip what already failed."""
     for url in (tries if tries is not None else candidates(cfg)):
         if probe(url):
             remember(url)
@@ -235,8 +245,8 @@ def settings() -> dict:
         if live:
             cfg["server_url"] = live
         else:
-            cfg["server_url"] = order[0]
-            print("no address answered; keeping the first and letting the app retry")
+            cfg["server_url"] = unproven(order)
+            print(f"no address answered; holding {cfg['server_url'] or 'none'} for the app to retry")
     else:
         cfg["server_url"] = ask_url()               # every source was empty
         print("server address from the dialog" if cfg["server_url"] else
@@ -367,11 +377,25 @@ def swap_script(current: str, nxt: str, pid: int, exe: str = "Jarvis.exe") -> st
         f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue",
         "while ($p -and -not $p.HasExited) { Start-Sleep -Milliseconds 200; $p.Refresh() }",
         "Start-Sleep -Milliseconds 400",
-        f"if (Test-Path '{current}.old') {{ Remove-Item -Recurse -Force '{current}.old' }}",
-        f"Move-Item -LiteralPath '{current}' -Destination '{current}.old'",
-        f"Move-Item -LiteralPath '{nxt}' -Destination '{current}'",
+        # JarvisPixel.exe and the Jarvis.exe children run from inside this folder,
+        # and a folder with a running program in it cannot be renamed.
+        "Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("
+        f"'{current}\\', [StringComparison]::OrdinalIgnoreCase) }} | "
+        "Stop-Process -Force -ErrorAction SilentlyContinue",
+        "Start-Sleep -Milliseconds 800",
+        "try {",
+        f"  if (Test-Path '{current}.old') {{ Remove-Item -Recurse -Force '{current}.old' }}",
+        f"  Move-Item -LiteralPath '{current}' -Destination '{current}.old'",
+        f"  Move-Item -LiteralPath '{nxt}' -Destination '{current}'",
+        "} catch {",
+        f"  if (-not (Test-Path '{current}') -and (Test-Path '{current}.old')) "
+        f"{{ Move-Item -LiteralPath '{current}.old' -Destination '{current}' }}",
+        "  Add-Content -Path (Join-Path $PSScriptRoot 'swap.log') -Value \"$(Get-Date -Format s) swap failed: $_\"",
+        # drop the waiting copy, or the restarted old exe would try again forever
+        f"  Remove-Item -Recurse -Force '{nxt}' -ErrorAction SilentlyContinue",
+        "}",
         f"Start-Process -FilePath (Join-Path '{current}' '{exe}')",
-        f"Remove-Item -Recurse -Force '{current}.old'",
+        f"Remove-Item -Recurse -Force '{current}.old' -ErrorAction SilentlyContinue",
     ])
 
 
@@ -381,6 +405,11 @@ def spawn_swap() -> bool:
         return False
     current = Path(sys.executable).resolve().parent
     if not (EXE_NEXT / "Jarvis.exe").exists():
+        return False
+    if current in EXE_NEXT.resolve().parents:
+        # moving the app folder would take the download (and the data) with it
+        print(f"exe swap refused: {EXE_NEXT} is inside the app folder {current}. "
+              "Move Jarvis.exe and _internal into their own folder.")
         return False
     try:
         script = HOME / "swap.ps1"
@@ -511,7 +540,8 @@ def main() -> int:
     sys.path.insert(0, str(CODE))
     if cfg["server_url"] and not probe(cfg["server_url"]):
         rest = [u for u in candidates(cfg) if u != cfg["server_url"]]
-        cfg["server_url"] = pick(cfg, rest)      # it died between settings() and here
+        held = cfg["server_url"]                 # it died between settings() and here
+        cfg["server_url"] = pick(cfg, rest) or unproven([held] + rest)
     if cfg["server_url"]:
         args = ["--no-server", "--url", cfg["server_url"]]
     elif (repo_root() or CODE) and ((repo_root() or CODE) / "server.js").exists():
