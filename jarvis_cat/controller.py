@@ -486,8 +486,11 @@ class Controller(QObject):
             self.bubble.place_near(anchor, "above")
 
     def say(self, text: str, ttl: int = 3200) -> None:
-        self.textbar.reply(text.replace("{t}", self.title))
-        if not self.pet.isVisible() or self.card.isVisible():
+        text = text.replace("{t}", self.title)
+        self.textbar.reply(text)
+        if not self.pet.isVisible():          # never write it to a window that is not up
+            self.pet.summon()
+        if self.card.isVisible():
             return
         self.bubble.say(text.replace("{t}", self.title), ttl)
         self.bubble.place_near(self.pet.cat_rect(), "above")

@@ -97,11 +97,9 @@ class NotchHost:
         if bridge.available():
             self._backend = "openpixel"
             return "openpixel"
-        if not self._built_tried:                 # a missing exe may just need building once
+        if not self._built_tried:                 # build behind the Tk island, never in front of it
             self._built_tried = True
-            if bridge.ensure_built():
-                self._backend = "openpixel"
-                return "openpixel"
+            threading.Thread(target=self._build_soon, args=(bridge,), daemon=True).start()
         self._degrade(bridge.last_error or "OpenPixel is not installed")
         return "tk"
 
@@ -110,6 +108,13 @@ class NotchHost:
             print(f"  notch   : OpenPixel unavailable ({reason}); using the built-in island")
         self._backend = "tk"
 
+    def _build_soon(self, bridge) -> None:
+        """A first publish takes minutes. The Tk island shows while it runs, then
+        the next wake picks the real one instead of the app hanging on a build."""
+        if bridge.ensure_built():
+            print("  notch   : OpenPixel is built; the next wake uses it")
+            if self._backend == "tk":
+                self._backend = ""
     def _bridge_up(self) -> bool:
         return bool(self._backend == "openpixel" and self._bridge is not None and self._bridge.reachable())
 

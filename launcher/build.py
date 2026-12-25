@@ -97,6 +97,8 @@ if Path("third_party/openpixel/OpenPixel.csproj").exists() and not os.environ.ge
                           cwd=str(Path.cwd()))
     if done.returncode != 0:
         print(f"OpenPixel build failed (exit {done.returncode}): the exe will ship with the Tk island only")
+if Path("third_party/openpixel/OpenPixel.csproj").exists():
+    args += ["--add-data", f"third_party/openpixel{os.pathsep}third_party/openpixel"]
 if (openpixel_out / "JarvisPixel.exe").exists():
     args += ["--add-data", f"{openpixel_out}{os.pathsep}openpixel"]
     print(f"bundling the island from {openpixel_out}")
