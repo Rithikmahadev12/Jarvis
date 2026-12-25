@@ -14,6 +14,10 @@ DATA_DIR = Path(os.environ.get("JARVIS_DATA") or Path(os.environ.get("LOCALAPPDA
 LAST_GOOD = DATA_DIR / "last-good-url.json"
 PROBE_TIMEOUT = 2.0
 
+# The Render service this repo really runs on. jarvis.config.json names it too;
+# this is the last resort when neither the .env nor the repo is beside the exe.
+KNOWN_HOSTS = ("https://jarvis-6tig.onrender.com",)
+
 DEFAULTS: dict = {
     "server_url": "http://localhost:3000",
     "spawn_server": True,
@@ -197,6 +201,21 @@ def _owner_from_repo() -> str:
 
 # ── the server address ────────────────────────────────────────────────────────
 
+def _remote_url() -> str:
+    """The deployment jarvis.config.json names (its remoteUrl). Empty when absent."""
+    for folder in [repo_root(), code_dir(), DATA_DIR]:
+        if folder is None:
+            continue
+        try:
+            data = json.loads((folder / "jarvis.config.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        url = _clean(str(data.get("remoteUrl") or data.get("remote_url") or ""))
+        if url:
+            return url
+    return ""
+
+
 def _clean(url: str) -> str:
     return (url or "").strip().rstrip("/")
 
@@ -253,6 +272,12 @@ def url_candidates(cfg: dict | None = None) -> list:
         url = _clean(os.environ.get(key) or _dotenv(key) or "")
         if url and url not in out:
             out.append(url)
+    # jarvis.config.json's remoteUrl, then the compiled-in deployment host. The .env
+    # above can still name an old service that answers /health without /api/chat.
+    for url in (_remote_url(),) + tuple(KNOWN_HOSTS):
+        url = _clean(url)
+        if url and url not in out:
+            out.append(url)
     if "http://localhost:3000" not in out:
         out.append("http://localhost:3000")
     return out
@@ -291,6 +316,14 @@ def resolve_url(cfg: dict | None = None) -> str:
         if probe_brain(url):
             if url != configured:
                 print(f"  server  : {url} has /api/chat; using it")
+            remember_url(url)
+            return url
+    # Render sleeps after a while idle; the request that wakes it can take half a
+    # minute, well past the quick probe. Give a hosted address one slow try.
+    for url in candidates:
+        if "onrender.com" in url and probe_brain(url, timeout=25.0):
+            if url != configured:
+                print(f"  server  : {url} has /api/chat (woke it); using it")
             remember_url(url)
             return url
     for url in candidates:

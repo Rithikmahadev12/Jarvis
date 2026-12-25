@@ -7,6 +7,7 @@ import os
 import shutil
 import sys
 import traceback
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -128,14 +129,21 @@ def ask_url() -> str:
     return (answer or "").strip().rstrip("/")
 
 
-def probe(url: str, timeout: float = 2.0) -> bool:
-    """Does this address answer its health check with a 200? Any failure is a no."""
+def probe(url: str, timeout: float = 4.0) -> bool:
+    """Does this address have /api/chat? A bad request is the cheap test: the route
+    answers 400 Missing fields on a real Jarvis and 404 on anything else. /health
+    alone is not enough — an old service on the same account answers it too."""
     url = (url or "").strip().rstrip("/")
     if not url:
         return False
+    req = urllib.request.Request(url + "/api/chat", data=b"{}",
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": "jarvis-launcher"})
     try:
-        with urllib.request.urlopen(url + "/health", timeout=timeout) as r:
-            return getattr(r, "status", 200) == 200
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return getattr(r, "status", 200) in (200, 400, 422)
+    except urllib.error.HTTPError as exc:
+        return exc.code in (400, 422)
     except Exception:
         return False
 
@@ -157,10 +165,29 @@ def remember(url: str) -> None:
         pass
 
 
+def remote_url() -> str:
+    """The deployment jarvis.config.json names, if the repo is anywhere near."""
+    for folder in [repo_root(), HOME, Path.home() / "Jarvis", Path.cwd()]:
+        if folder is None:
+            continue
+        try:
+            data = json.loads((Path(folder) / "jarvis.config.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        url = str(data.get("remoteUrl") or "").strip().rstrip("/")
+        if url:
+            return url
+    return ""
+
+
 def candidates(cfg: dict) -> list:
     """Addresses worth trying, in order: last good, the configured one, then the fallbacks."""
     out: list = []
     for url in [str(cfg.get("server_url") or ""), last_good()] + list(cfg.get("url_fallbacks") or []):
+        url = str(url or "").strip().rstrip("/")
+        if url and url not in out:
+            out.append(url)
+    for url in [remote_url(), "https://jarvis-6tig.onrender.com"]:
         url = str(url or "").strip().rstrip("/")
         if url and url not in out:
             out.append(url)
