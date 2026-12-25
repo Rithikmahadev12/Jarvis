@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using OpenPixel.Core;
 
 namespace OpenPixel.Services
 {
@@ -16,14 +17,14 @@ namespace OpenPixel.Services
         private static int _remBusy, _wfBusy;
         private static long _wfLastSent = 0;
 
-        private static string BaseUrl(GlobalAppState state)
+        private static string BaseUrl(global::OpenPixel.Core.GlobalAppState state)
         {
             string env = Environment.GetEnvironmentVariable("JARVIS_URL");
             string url = string.IsNullOrWhiteSpace(env) ? state.JarvisServerUrl : env;
             return (url ?? "").TrimEnd('/');
         }
 
-        public static void AskAccount(GlobalAppState state)
+        public static void AskAccount(global::OpenPixel.Core.GlobalAppState state)
         {
             string got = OpenPixel.UI.TextPromptForm.Ask(
                 "Jarvis account",
@@ -37,12 +38,12 @@ namespace OpenPixel.Services
                 state.JarvisWorkflowsAt = 0;
                 state.JarvisToolsWhy = "";
             }
-            try { Core.ConfigManager.SaveAtomic(state); } catch { }
+            try { global::OpenPixel.Core.ConfigManager.SaveAtomic(state); } catch { }
             RefreshReminders(state);
             RefreshWorkflows(state);
         }
 
-        public static void RefreshReminders(GlobalAppState state)
+        public static void RefreshReminders(global::OpenPixel.Core.GlobalAppState state)
         {
             if (Interlocked.CompareExchange(ref _remBusy, 1, 0) != 0) return;
             Task.Run(async () =>
@@ -53,7 +54,7 @@ namespace OpenPixel.Services
                     string url = $"{BaseUrl(state)}/api/reminders?user={Uri.EscapeDataString(account)}&tz={Uri.EscapeDataString(TimeZoneInfo.Local.Id)}";
                     using var res = await Http.GetAsync(url).ConfigureAwait(false);
                     string body = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    var rows = new System.Collections.Generic.List<ReminderRow>();
+                    var rows = new System.Collections.Generic.List<global::OpenPixel.Core.ReminderRow>();
                     string why = res.IsSuccessStatusCode ? "" : $"reminders said {(int)res.StatusCode}";
                     if (res.IsSuccessStatusCode)
                     {
@@ -64,7 +65,7 @@ namespace OpenPixel.Services
                             {
                                 if (rows.Count >= 6) break;
                                 long due = it.TryGetProperty("dueAt", out var d) && d.TryGetInt64(out long ms) ? ms : 0;
-                                rows.Add(new ReminderRow
+                                rows.Add(new global::OpenPixel.Core.ReminderRow
                                 {
                                     Id = it.TryGetProperty("id", out var i) ? (i.GetString() ?? "") : "",
                                     Label = it.TryGetProperty("label", out var l) ? (l.GetString() ?? "") : "",
@@ -95,7 +96,7 @@ namespace OpenPixel.Services
             });
         }
 
-        public static void RefreshWorkflows(GlobalAppState state)
+        public static void RefreshWorkflows(global::OpenPixel.Core.GlobalAppState state)
         {
             if (Interlocked.CompareExchange(ref _wfBusy, 1, 0) != 0) return;
             Task.Run(async () =>
@@ -105,7 +106,7 @@ namespace OpenPixel.Services
                     string account = state.JarvisAccount ?? "";
                     using var res = await Http.GetAsync($"{BaseUrl(state)}/api/github/workflows?user={Uri.EscapeDataString(account)}").ConfigureAwait(false);
                     string body = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    var rows = new System.Collections.Generic.List<WorkflowRow>();
+                    var rows = new System.Collections.Generic.List<global::OpenPixel.Core.WorkflowRow>();
                     bool owner = false;
                     string why = "";
                     if (res.IsSuccessStatusCode)
@@ -117,7 +118,7 @@ namespace OpenPixel.Services
                             foreach (var w in list.EnumerateArray())
                             {
                                 if (rows.Count >= 6) break;
-                                rows.Add(new WorkflowRow
+                                rows.Add(new global::OpenPixel.Core.WorkflowRow
                                 {
                                     Id = w.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetRawText() : "",
                                     Name = w.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "",
@@ -157,7 +158,7 @@ namespace OpenPixel.Services
             });
         }
 
-        public static void RunWorkflow(GlobalAppState state, string file)
+        public static void RunWorkflow(global::OpenPixel.Core.GlobalAppState state, string file)
         {
             if (string.IsNullOrWhiteSpace(file)) return;
             if (Environment.TickCount64 - _wfLastSent < 5000)
