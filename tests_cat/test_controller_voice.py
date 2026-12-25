@@ -83,8 +83,17 @@ def test_spoken_request_gets_a_spoken_answer_then_listening_resumes():
     assert wait(lambda: ctrl.session.state == "listening")
 
 
-def test_typed_request_outside_a_conversation_stays_silent():
+def test_typed_request_is_read_aloud_without_opening_the_mic():
     ctrl = make()
+    ctrl.submit("tell me something interesting")
+    assert wait(lambda: ctrl.speaker.said)
+    assert ctrl.speaker.said == ["Done, Sir."]
+    assert not ctrl.session.active
+
+
+def test_speak_never_keeps_typed_replies_silent():
+    ctrl = make()
+    ctrl.vcfg["speak"] = "never"
     ctrl.submit("tell me something interesting")
     assert wait(lambda: ctrl.current)
     assert ctrl.speaker.said == []

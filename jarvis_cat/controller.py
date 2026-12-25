@@ -1099,11 +1099,12 @@ class Controller(QObject):
             self.say("Not listening.", 1800)
 
     def speak(self, text: str) -> None:
-        """Read text aloud if the turn was spoken (or voice is set to always). Always ends the turn."""
+        """Read text aloud if the turn was spoken (or voice is set to always, the default). Always ends the turn."""
         mode = self.vcfg["speak"]
-        wanted = mode is True or (mode == "auto" and (self.voice_turn or self.session.active))
+        wanted = mode is True or mode == "always" or (mode == "auto" and (self.voice_turn or self.session.active))
         if wanted and text and self.speaker.available and not self.shutting_down:
-            self.session.speaking_started()
+            if self.session.active:      # speaking alone must not open a conversation and the mic
+                self.session.speaking_started()
             if self.speaker.speak(text, lambda: self.bridge.speech_done.emit()):
                 return
         self.turn_over()

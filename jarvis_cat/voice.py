@@ -35,7 +35,7 @@ PRE_ROLL_S = 0.30
 
 DEFAULTS = {
     "engine": os.environ.get("JARVIS_VOICE_ENGINE", "jarvis"),   # "jarvis" (server) or "system"
-    "speak": os.environ.get("JARVIS_SPEAK", "auto"),              # "auto" | "always" | "never"
+    "speak": os.environ.get("JARVIS_SPEAK", "always"),              # "auto" | "always" | "never"
     "silence_ms": 700,
     "min_speech_ms": 250,
     "idle_timeout_s": 25.0,
