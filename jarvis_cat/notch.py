@@ -32,6 +32,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from . import surface
+
 # ── states ─────────────────────────────────────────────────────────────────────
 
 HIDDEN = "hidden"
@@ -75,18 +77,25 @@ def spring(t: float, back: float = 1.34) -> float:
     return max(0.0, min(1.0, value))
 
 
-def size_for(screen_w: int, state: str) -> tuple[int, int]:
+def size_for(screen_w: int, state: str, scale: float = 1.0) -> tuple[int, int]:
+    """Width and height in device pixels. `scale` is the display DPI over 96.
+
+    The height and the width clamps are logical px, so a 150% display gets 1.5x
+    the pixels rather than the same window stretched by Windows.
+    """
+    s = max(0.5, float(scale))
     w = int(round(screen_w * _WIDTH.get(state, 0.0)))
-    w = max(_MIN_W, min(_MAX_W, w)) if state != HIDDEN else 0
-    h = 0 if state == HIDDEN else (_PEEK_H if state == PEEK else _OPEN_H)
+    w = max(int(round(_MIN_W * s)), min(int(round(_MAX_W * s)), w)) if state != HIDDEN else 0
+    h = 0 if state == HIDDEN else int(round((_PEEK_H if state == PEEK else _OPEN_H) * s))
     return w, h
 
 
-def geometry(screen_w: int, screen_h: int, state: str, progress: float = 1.0, from_state: str | None = None) -> dict:
+def geometry(screen_w: int, screen_h: int, state: str, progress: float = 1.0,
+             from_state: str | None = None, scale: float = 1.0) -> dict:
     """Where the island sits. Centred, hard against the top, sliding by progress."""
     origin = from_state or HIDDEN
-    w0, h0 = size_for(screen_w, origin)
-    w1, h1 = size_for(screen_w, state)
+    w0, h0 = size_for(screen_w, origin, scale)
+    w1, h1 = size_for(screen_w, state, scale)
     p = smooth(progress)
     w = int(round(w0 + (w1 - w0) * p))
     h = int(round(h0 + (h1 - h0) * p))
@@ -106,8 +115,10 @@ def clamp_rect(rect: dict, screen_w: int, screen_h: int) -> dict:
     return {"x": x, "y": max(0, rect["y"]), "w": w, "h": h}
 
 
-def slide_frames(screen_w: int, screen_h: int, from_state: str, to_state: str, steps: int = 8) -> list[dict]:
-    return [geometry(screen_w, screen_h, to_state, i / steps, from_state) for i in range(steps + 1)]
+def slide_frames(screen_w: int, screen_h: int, from_state: str, to_state: str,
+                 steps: int = 8, scale: float = 1.0) -> list[dict]:
+    return [geometry(screen_w, screen_h, to_state, i / steps, from_state, scale)
+            for i in range(steps + 1)]
 
 
 def inside(rect: Optional[dict], x: int, y: int) -> bool:
@@ -237,14 +248,19 @@ class NotchWindow:
         self._clicks: dict[str, bool] = {"esc": False, "lmb": False}
         self._running = True
         self._anim: dict | None = None
+        self._scale = 1.0
         self.echo = True
 
     # --- lifecycle -------------------------------------------------------
     def run(self):  # pragma: no cover - needs a display
         import tkinter as tk
 
+        # Before any window exists: a DPI-unaware process has its whole window
+        # bitmap-stretched by Windows at 125% and up.
+        surface.enable_dpi_awareness()
         self._tk = tk
         self._win = tk.Tk()
+        self._scale = surface.scale_factor(self._win)
         self._win.overrideredirect(True)
         self._win.attributes("-topmost", True)
         try:
@@ -409,7 +425,7 @@ class NotchWindow:
         if not a or not self._win:
             return
         p = spring(a["i"] / a["n"])
-        rect = geometry(self._screen_w(), self._screen_h(), a["to"], p, a["from"])
+        rect = geometry(self._screen_w(), self._screen_h(), a["to"], p, a["from"], self._scale)
         self._place(rect)
         self._draw(rect)
         a["i"] += 1
@@ -452,7 +468,8 @@ class NotchWindow:
         self._canvas.delete("all")
         tiles = load_config(self.root_dir)["notch"].get("tiles") or []
         r = rect or self._rect or {}
-        self._rects = render(self._canvas, self.model, int(r.get("w", 0)), int(r.get("h", 0)), tiles) or []
+        self._rects = render(self._canvas, self.model, int(r.get("w", 0)), int(r.get("h", 0)),
+                             tiles, self._scale) or []
 
     # --- clicks ----------------------------------------------------------
     def _click(self, event):  # pragma: no cover

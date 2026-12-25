@@ -70,6 +70,10 @@ else:
 if Path(".env.example").exists():
     args += ["--add-data", f".env.example{os.pathsep}seed/.env.example"]
 
+# surface.py pulls Pillow in inside its functions, so the sweep above never sees it.
+# Without these the packed exe has no renderer and every shape falls back to a polygon.
+needed.update({"PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageTk", "PIL.ImageChops"})
+
 for name in sorted(needed):
     args += ["--hidden-import", name]
 PyInstaller.__main__.run(args)

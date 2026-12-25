@@ -3,22 +3,30 @@ jarvis_cat/textbar.py — a text bar to talk to Jarvis that is not the cat.
 
 Its own window and its own process, the same way the island is: Tk wants its own
 main loop and the app is Qt. One command per line on stdin, one line per event
-on stdout.
+on stdout, exactly like the island.
 
-The look is the launcher everybody copies: a 620x64 panel, 12 px corners, a
-near-black surface, a 1 px hairline that only brightens when it has focus, a
-leading glyph, a borderless input, and an `esc` keycap on the right. It is a
-solid colour, not blurred glass — Tk on Windows has no per-pixel alpha.
+The look is the launcher everybody copies: a 620x64 panel, 12 px corners on an
+antialiased bitmap, a near-black surface, a 1 px hairline that only brightens
+when it has focus, a leading glyph, a borderless input, and an `esc` keycap on
+the right. A reply grows the bar by a row underneath rather than squeezing in.
+Show and hide fade on `-alpha` while sliding a few px, so it arrives instead of
+appearing.
+
+Two things this had to be rebuilt for: `delete("all")` on every redraw also
+deleted the canvas window holding the Entry, which is why the bar used to come up
+as a black slab with no input in it; and a DPI-unaware window gets bitmap-stretched
+by Windows, which is why the text looked soft.
 """
 
 from __future__ import annotations
 
-import math
 import os
 import queue
 import subprocess
 import sys
 import threading
+
+from . import surface
 
 SURFACE = "#111113"
 HAIRLINE = "#26262d"
@@ -27,48 +35,49 @@ TEXT = "#f2f2f5"
 PLACEHOLDER = "#6a6b6c"
 MUTED = "#8b8b95"
 ACCENT = "#5b8cff"
+KEYCAP = "#202027"
+KEY = surface.KEY
 
 WIDTH = 620
 HEIGHT = 64
+REPLY_H = 40              # the extra row a reply adds under the input
 RADIUS = 12
 PAD = 18
 GLYPH = 16
-TOP_FRAC = 0.56          # where it sits down the screen
+KEYCAP_W = 34
+TOP_FRAC = 0.56           # where it sits down the screen
 MIN_W = 320
-TRANSPARENT = "#010203"
+SLIDE = 8                 # px of travel during the fade
 
 CREATE_NO_WINDOW = 0x08000000
 
 
-def geometry(screen_w: int, screen_h: int) -> dict:
+def geometry(screen_w: int, screen_h: int, height: int = HEIGHT, scale: float = 1.0) -> dict:
     """Centred horizontally, a little below the middle. Never wider than the screen."""
-    w = min(WIDTH, max(MIN_W, screen_w - 40)) if screen_w else WIDTH
-    h = HEIGHT
+    s = max(0.5, float(scale))
+    w = min(int(round(WIDTH * s)), max(int(round(MIN_W * s)), int(screen_w) - int(40 * s))) if screen_w else int(round(WIDTH * s))
+    h = int(round(height * s))
     x = int((screen_w - w) / 2)
     y = int(screen_h * TOP_FRAC)
-    return {"x": max(0, x), "y": max(0, y), "w": w, "h": h}
+    return {"x": max(0, x), "y": max(0, y), "w": max(0, w), "h": h}
 
 
-def radius() -> int:
-    return RADIUS
+def radius(scale: float = 1.0) -> int:
+    return int(round(RADIUS * max(0.5, float(scale))))
 
 
-def entry_rect(width: int) -> dict:
+def entry_rect(width: int, height: int = HEIGHT, scale: float = 1.0) -> dict:
     """Where the input sits: after the glyph, before the keycap."""
-    left = PAD + GLYPH + 12
-    right = width - PAD - 46
-    return {"x": left, "y": 0, "w": max(80, right - left), "h": HEIGHT}
+    s = max(0.5, float(scale))
+    left = int(round((PAD + GLYPH + 12) * s))
+    right = int(round(width - (PAD + KEYCAP_W + 14) * s))
+    return {"x": left, "y": 0, "w": max(80, right - left), "h": int(round(20 * s))}
 
 
-def _round_rect(canvas, x, y, w, h, r, **kw):
-    r = max(0, min(r, w / 2, h / 2))
-    pts = []
-    for cx, cy, start in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0),
-                          (x + r, y + h - r, 90), (x + r, y + r, 180)):
-        for i in range(5):
-            a = math.radians(start + 18 * i)
-            pts += [cx + r * math.cos(a), cy + r * math.sin(a)]
-    return canvas.create_polygon(pts, smooth=True, **kw)
+def keycap_rect(width: int, scale: float = 1.0) -> dict:
+    s = max(0.5, float(scale))
+    w = int(round(KEYCAP_W * s))
+    return {"x": int(round(width - PAD * s - w)), "w": w, "h": int(round(18 * s))}
 
 
 class TextBarWindow:
@@ -79,32 +88,43 @@ class TextBarWindow:
         self._win = None
         self._canvas = None
         self._entry = None
+        self._entry_item = None
         self._reply = ""
         self._jobs: queue.Queue = queue.Queue()
         self._running = True
         self._focused = False
+        self._scale = 1.0
+        self._height = HEIGHT
+        self._anim: str | None = None
 
     # --- lifecycle ---------------------------------------------------------
     def run(self):  # pragma: no cover - needs a display
         import tkinter as tk
 
+        surface.enable_dpi_awareness()
         self._tk = tk
         self._win = tk.Tk()
+        self._scale = surface.scale_factor(self._win)
         self._win.overrideredirect(True)
         self._win.attributes("-topmost", True)
         try:
-            self._win.attributes("-transparentcolor", TRANSPARENT)
+            self._win.attributes("-alpha", 0.0)
         except tk.TclError:
             pass
-        self._win.configure(bg=TRANSPARENT)
-        self._canvas = tk.Canvas(self._win, bg=TRANSPARENT, highlightthickness=0)
+        try:
+            self._win.attributes("-transparentcolor", KEY)
+        except tk.TclError:
+            pass
+        self._win.configure(bg=KEY)
+        self._canvas = tk.Canvas(self._win, bg=KEY, highlightthickness=0)
         self._canvas.pack(fill="both", expand=True)
         self._canvas.bind("<Button-1>", lambda _e: self._entry and self._entry.focus_force())
         self._win.bind("<Escape>", lambda _e: self.hide())
-        entry = self._entry_widget()
-        self._entry_window = self._canvas.create_window(0, 0, anchor="nw", window=entry,
-                                                        width=300, height=20)
+
+        self._entry = self._entry_widget()
+        self._entry_item = self._canvas.create_window(0, 0, anchor="nw", window=self._entry)
         self._win.withdraw()
+
         threading.Thread(target=self._read_stdin, daemon=True).start()
         self._win.after(40, self._pump)
         try:
@@ -145,44 +165,127 @@ class TextBarWindow:
             self._win.after(40, self._pump)
 
     # --- window ------------------------------------------------------------
-    def _build(self):  # pragma: no cover
+    def _body_height(self) -> int:
+        """Device px: the bar, plus the reply row when there is one."""
+        base = HEIGHT + (REPLY_H if self._reply else 0)
+        return int(round(base * self._scale))
+
+    def _draw(self):  # pragma: no cover
+        """Redraw the chrome only. The Entry is a canvas window and must survive.
+
+        delete('all') is what broke this before: it removes the canvas window
+        item that holds the Entry, so the input vanished on the first redraw.
+        """
+        c = self._canvas
+        if c is None or self._win is None:
+            return
+        self._win.update_idletasks()
+        w = int(self._win.winfo_width())
+        h = self._body_height()
+        if w <= 1:
+            w = int(self._cur_rect().get("w", 0))
+        c.delete("body")
+        s = self._scale
+        r = radius(s)
+
+        img = surface.bitmap(c, w, h, (r, r, r, r), SURFACE,
+                             HAIRLINE_FOCUS if self._focused else HAIRLINE, 1, KEY)
+        if img is not None:
+            c.create_image(0, 0, anchor="nw", image=img, tags="body")
+
+        cy = int(round(HEIGHT * s / 2))
+        pad = int(round(PAD * s))
+        glyph = int(round(GLYPH * s))
+        c.create_oval(pad, cy - glyph // 2, pad + glyph, cy + glyph // 2,
+                      fill=ACCENT if self._focused else MUTED, outline="", tags="body")
+
+        cap = keycap_rect(w, s)
+        cap_img = surface.bitmap(c, cap["w"], cap["h"], (6 * s,) * 4, KEYCAP, None, 1, KEY)
+        if cap_img is not None:
+            c.create_image(cap["x"], cy - cap["h"] // 2, anchor="nw", image=cap_img, tags="body")
+        c.create_text(cap["x"] + cap["w"] // 2, cy, text="esc", fill=MUTED,
+                      font=("Segoe UI", 8), tags="body")
+
+        if self._reply:
+            c.create_text(pad, int(round((HEIGHT + 14) * s)), anchor="nw",
+                          width=int(round(w - pad * 2)), text=self._reply[:400],
+                          fill=MUTED, font=("Segoe UI", 10), tags="body")
+
+        self._place_entry(w)
+        if self._entry_item is not None:
+            c.tag_raise(self._entry_item)
+
+    def _place_entry(self, width: int | None = None):  # pragma: no cover
+        if self._entry is None or self._canvas is None or self._win is None:
+            return
+        w = width if width and width > 1 else int(self._win.winfo_width())
+        r = entry_rect(w, HEIGHT, self._scale)
+        self._canvas.coords(self._entry_item, r["x"], int(round(HEIGHT * self._scale / 2 - r["h"] / 2)))
+        self._canvas.itemconfigure(self._entry_item, width=r["w"], height=r["h"])
+
+    def _cur_rect(self) -> dict:
+        try:
+            g = geometry(self._win.winfo_screenwidth(), self._win.winfo_screenheight(),
+                         HEIGHT + (REPLY_H if self._reply else 0), self._scale)
+        except Exception:
+            g = {"x": 0, "y": 0, "w": int(WIDTH * self._scale), "h": self._body_height()}
+        return g
+
+    def _resize(self):  # pragma: no cover
+        if self._win is None:
+            return
+        g = self._cur_rect()
+        self._win.geometry(f"{g['w']}x{g['h']}+{g['x']}+{g['y']}")
         self._draw()
 
-    def _draw(self, reply: str | None = None):  # pragma: no cover
-        c = self._canvas
-        if c is None:
-            return
-        w, h = self._win.winfo_width(), self._win.winfo_height()
-        c.delete("all")
-        _round_rect(c, 0, 0, w - 1, h - 1, RADIUS, fill=SURFACE,
-                    outline=HAIRLINE_FOCUS if self._focused else HAIRLINE)
-        cy = h // 2
-        c.create_oval(PAD, cy - GLYPH // 2, PAD + GLYPH, cy + GLYPH // 2,
-                      fill=ACCENT if self._focused else MUTED, outline="")
-        c.create_text(w - PAD, cy, anchor="e", text="esc", fill=MUTED, font=("Segoe UI", 8))
-        if reply:
-            c.create_text(PAD + GLYPH + 12, h - 12, anchor="w", text=reply[:90],
-                          fill=MUTED, font=("Segoe UI", 8))
-        self._place_entry()
+    def _animate(self, show: bool):  # pragma: no cover
+        """Fade on -alpha with a small slide. Ease-out, ~160 ms, never blocks."""
+        frames, dur = 10, 160
+        g = self._cur_rect()
+        self._anim = "in" if show else "out"
+        if show:
+            self._win.geometry(f"{g['w']}x{g['h']}+{g['x']}+{g['y'] - SLIDE}")
+            self._win.deiconify()
+            self._draw()
 
-    def _place_entry(self):  # pragma: no cover
-        if self._entry is None or self._canvas is None:
-            return
-        w = self._win.winfo_width()
-        r = entry_rect(w)
-        self._canvas.coords(self._entry_window, r["x"], HEIGHT // 2 - 10)
-        self._canvas.itemconfigure(self._entry_window, width=r["w"], height=20)
+        def step(i: int):
+            if self._win is None or self._anim is None:
+                return
+            t = min(1.0, i / frames)
+            e = 1 - (1 - t) ** 3
+            lead = 0.0 if show else t
+            alpha = e if show else 1 - e
+            dy = -SLIDE + int(round(SLIDE * e if show else SLIDE * lead))
+            try:
+                self._win.attributes("-alpha", round(alpha, 3))
+            except Exception:
+                pass
+            if i <= frames:
+                self._win.geometry(f"{g['w']}x{g['h']}+{g['x']}+{g['y'] + dy}")
+            if i < frames:
+                self._win.after(max(1, dur // frames), lambda: step(i + 1))
+                return
+            self._anim = None
+            if show:
+                self._win.geometry(f"{g['w']}x{g['h']}+{g['x']}+{g['y']}")
+                try:
+                    self._win.attributes("-alpha", 1.0)
+                except Exception:
+                    pass
+            else:
+                self._win.withdraw()
+                self._echo("hidden")
+
+        step(0)
 
     def show(self):  # pragma: no cover
         if self._win is None:
             return
-        self._win.deiconify()
-        g = geometry(self._win.winfo_screenwidth(), self._win.winfo_screenheight())
-        self._win.geometry(f"{g['w']}x{g['h']}+{g['x']}+{g['y']}")
-        self._build()
         self._focused = True
         if self._entry is not None:
             self._entry.delete(0, "end")
+        self._animate(True)
+        if self._entry is not None:
             self._entry.focus_force()
             self._entry.focus_set()
         self._echo("shown")
@@ -190,14 +293,14 @@ class TextBarWindow:
     def hide(self):  # pragma: no cover
         if self._win is None:
             return
-        self._win.withdraw()
         self._focused = False
-        self._echo("hidden")
+        self._draw()
+        self._animate(False)
 
     def set_reply(self, text: str):  # pragma: no cover
         self._reply = (text or "").strip()
         if self._win is not None and self._win.state() == "normal":
-            self._draw(self._reply)
+            self._resize()
 
     def _submit(self):  # pragma: no cover
         if self._entry is None:
@@ -217,9 +320,10 @@ class TextBarWindow:
 
     def _entry_widget(self):  # pragma: no cover
         tk = self._tk
-        entry = tk.Entry(self._win, bg=SURFACE, fg=TEXT, insertbackground=TEXT,
+        s = self._scale
+        entry = tk.Entry(self._win, bg=SURFACE, fg=TEXT, insertbackground=ACCENT,
                          relief="flat", highlightthickness=0, borderwidth=0,
-                         font=("Segoe UI", 13))
+                         font=("Segoe UI", int(round(13 * s))))
         entry.insert(0, "Ask Jarvis")
         entry.configure(fg=PLACEHOLDER)
 
@@ -228,14 +332,14 @@ class TextBarWindow:
                 entry.delete(0, "end")
                 entry.configure(fg=TEXT)
             self._focused = True
-            self._draw(self._reply)
+            self._draw()
 
         def focus_out(_e):
             if not entry.get():
                 entry.insert(0, "Ask Jarvis")
                 entry.configure(fg=PLACEHOLDER)
             self._focused = False
-            self._draw(self._reply)
+            self._draw()
 
         entry.bind("<FocusIn>", focus_in)
         entry.bind("<FocusOut>", focus_out)
@@ -246,8 +350,7 @@ class TextBarWindow:
 
 
 def main() -> int:  # pragma: no cover
-    bar = TextBarWindow()
-    bar.run()
+    TextBarWindow().run()
     return 0
 
 
