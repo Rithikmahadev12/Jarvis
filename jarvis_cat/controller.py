@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, notch_host, sysinfo, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch_host, sysinfo, textbar, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -148,6 +148,8 @@ class Controller(QObject):
         self.watch_timer.timeout.connect(self._watch)
 
         self.notch = notch_host.NotchHost(str(config.repo_root() or config.code_dir()))
+        self.textbar = textbar.TextBarHost(str(config.repo_root() or config.code_dir()),
+                                           on_submit=self._textbar_submit)
         self.watcher = ScreenWatcher(cfg.get("watcher") or {}, self._cat_rects)
         self.watcher.settled.connect(self.on_screen_settled)
         self.settled_png_b64 = ""         # newest settled screen, waiting for the classifier step
@@ -470,6 +472,7 @@ class Controller(QObject):
             self.bubble.place_near(anchor, "above")
 
     def say(self, text: str, ttl: int = 3200) -> None:
+        self.textbar.reply(text.replace("{t}", self.title))
         if not self.pet.isVisible() or self.card.isVisible():
             return
         self.bubble.say(text.replace("{t}", self.title), ttl)
@@ -486,6 +489,16 @@ class Controller(QObject):
         self.schedule_quip()
 
     # ----- command bar --------------------------------------------------
+    def open_textbar(self) -> None:
+        """The tray's Own text bar: one window, no cat, same submit path."""
+        if not self.textbar.open():
+            self.open_bar()
+
+    def _textbar_submit(self, text: str) -> None:
+        text = (text or "").strip()
+        if text:
+            self.submit(text, spoken=False)
+
     def open_bar(self) -> None:
         if not self.pet.isVisible():
             return
@@ -1172,6 +1185,7 @@ class Controller(QObject):
         self.shutting_down = True
         print("\n  powering down…")
         self.notch.stop()
+        self.textbar.stop()
         self.session.end("shutdown")
         self.coach.stop("shutdown")
         self.overlays.shutdown()

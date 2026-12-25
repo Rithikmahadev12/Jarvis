@@ -47,8 +47,10 @@ MAX_TAIL = 0.25                  # tail rms must fall under this share of the pe
 MAX_PRE = 0.20                   # pre-onset rms must stay under this share of the peak
 MIN_DECAY_MS = 2.0               # ms for the burst to fall 12 dB; snaps ring shorter than this
 MAX_LOUD_BLOCKS = 5              # blocks above 30% of peak, out of the first 10
+MIN_LOUD_BLOCKS = 2              # a click is one block; a clap is at least two
 REJECT_HOLD_S = 0.35             # quiet needed after a rejected sound before a clap can start a pair
-PEAK_MATCH = 2.0                 # two claps may differ in loudness by at most this factor
+PEAK_MATCH = 1.5                 # two claps may differ in loudness by at most this factor
+ABS_PEAK = 0.09                  # per unit sensitivity; a skim or a light tap sits under it
 
 
 def decay_ms(window: np.ndarray) -> float:
@@ -76,15 +78,18 @@ def analyze(body: np.ndarray) -> dict:
 
 
 class ClapDetector:
-    def __init__(self, sensitivity: float = 1.0, min_gap: float = 0.12,
-                 max_gap: float = 0.75, cooldown: float = 1.5,
+    def __init__(self, sensitivity: float = 1.0, min_gap: float = 0.16,
+                 max_gap: float = 0.45, cooldown: float = 1.5,
                  trace: Optional[Callable[[str], None]] = None,
                  min_decay_ms: Optional[float] = None,
-                 profile: Optional[dict] = None) -> None:
+                 profile: Optional[dict] = None,
+                 peak_match: Optional[float] = None,
+                 min_loud_blocks: Optional[int] = None) -> None:
         sens = max(0.2, float(sensitivity))
         self.lim = {"low_max": MAX_LOW_FRAC, "cen_min": MIN_CENTROID, "cen_max": MAX_CENTROID,
                     "flat_min": MIN_FLATNESS, "decay_min": MIN_DECAY_MS}
         self.collector: Optional[Callable[[dict], None]] = None
+        claps: dict = {}
         if profile is None:
             try:
                 from . import config
@@ -94,12 +99,19 @@ class ClapDetector:
                     profile.setdefault("decay_min", claps["min_decay_ms"])
             except Exception:
                 profile = {}
+        # The pair limits can be tuned from config without editing this file.
+        if peak_match is None:
+            peak_match = claps.get("peak_match")
+        if min_loud_blocks is None:
+            min_loud_blocks = claps.get("min_loud_blocks")
         self.lim.update({k: float(v) for k, v in profile.items() if k in self.lim})
         if min_decay_ms is not None:
             self.lim["decay_min"] = float(min_decay_ms)
-        self.abs_peak = 0.05 / sens      # a clap must peak above this
+        self.abs_peak = ABS_PEAK / sens  # a clap must peak above this
         self.ratio = 5.0 / sens          # and exceed the noise floor by this factor
         self.min_gap, self.max_gap, self.cooldown = min_gap, max_gap, cooldown
+        self.peak_match = float(peak_match) if peak_match else PEAK_MATCH
+        self.min_loud_blocks = int(min_loud_blocks) if min_loud_blocks else MIN_LOUD_BLOCKS
         self.trace = trace
         self.floor = 0.004
         self._calibrating = 30           # first 300 ms only measure the room
@@ -188,8 +200,11 @@ class ClapDetector:
         tail = float(np.max(rms[7:]))
         if tail > MAX_TAIL * peak_rms:
             return self._fail(now, f"did not die out, speech or music ({info})")
-        if int(np.sum(rms > 0.3 * peak_rms)) > MAX_LOUD_BLOCKS:
+        loud_blocks = int(np.sum(rms > 0.3 * peak_rms))
+        if loud_blocks > MAX_LOUD_BLOCKS:
             return self._fail(now, f"too long ({info})")
+        if loud_blocks < self.min_loud_blocks:
+            return self._fail(now, f"too short, a click not a clap ({info})")
 
         if self.collector is not None:           # calibration: record, never fire
             self.collector({**f, "decay": decay, "peak": peak_amp})
@@ -218,7 +233,7 @@ class ClapDetector:
         prev = self._last_clap
         if prev is not None:
             gap = onset - prev
-            similar = 1.0 / PEAK_MATCH <= peak_amp / max(self._last_peak, 1e-9) <= PEAK_MATCH
+            similar = (1.0 / self.peak_match <= peak_amp / max(self._last_peak, 1e-9) <= self.peak_match)
             if self.min_gap <= gap <= self.max_gap and similar:
                 self._last_clap = None
                 self._deaf_until = now + self.cooldown

@@ -40,6 +40,9 @@ class FakeHost(notch_host.NotchHost):
     def _spawn(self):
         return True
 
+    def _expect(self, tries=2):
+        return None                      # no child to answer in a test
+
     def send(self, line):
         self.sent.append(line)
 
@@ -127,8 +130,10 @@ class MenuLabel(unittest.TestCase):
 
     def test_action_hides_when_visible(self):
         self.host.wake()
-        self.assertFalse(self.host.menu_action())
-        self.assertEqual(self.host.menu_label(), "Turn the notch on")
+        self.assertTrue(self.host.menu_action())
+        self.assertIn("hide", self.host.sent)
+        self.assertTrue(self.host.enabled(), "hiding must not disarm the notch")
+        self.assertEqual(self.host.menu_label(), "Show the notch")
 
     def test_action_turns_on_when_disabled(self):
         self.host.set_enabled(False)

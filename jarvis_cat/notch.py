@@ -45,7 +45,11 @@ _OPEN_H = 210
 _MIN_W = 220
 _MAX_W = 520
 _TOP_INSET = 0
-_SLIDE_MS = 220
+_FRAMES = 26
+_PEEK_MS = 180
+_EXPAND_MS = 380
+_COLLAPSE_MS = 320
+_SLIDE_MS = _COLLAPSE_MS
 
 TRANSPARENT = "#010203"  # colour key, never used in the UI itself
 
@@ -57,6 +61,18 @@ def smooth(t: float) -> float:
     """Ease in-out, clamped. veylit slides on a spring; this is close enough."""
     t = 0.0 if t < 0 else (1.0 if t > 1 else t)
     return t * t * (3 - 2 * t)
+
+
+def spring(t: float, back: float = 1.34) -> float:
+    """Ease-out with a small overshoot: the rubbery settle the real ones have.
+
+    Clamped to 0..1 so geometry stays inside the screen; the overshoot shows up
+    as the tail of the curve bunching near the end, not as a jump.
+    """
+    t = 0.0 if t < 0 else (1.0 if t > 1 else t)
+    u = t - 1.0
+    value = 1.0 + (back + 1.0) * u ** 3 + back * u ** 2
+    return max(0.0, min(1.0, value))
 
 
 def size_for(screen_w: int, state: str) -> tuple[int, int]:
@@ -220,6 +236,8 @@ class NotchWindow:
         self._jobs: queue.Queue = queue.Queue()
         self._clicks: dict[str, bool] = {"esc": False, "lmb": False}
         self._running = True
+        self._anim: dict | None = None
+        self.echo = True
 
     # --- lifecycle -------------------------------------------------------
     def run(self):  # pragma: no cover - needs a display
@@ -317,13 +335,13 @@ class NotchWindow:
         self._clear_timers()
         if not self._win.state() == "normal":
             self._win.deiconify()
-        self._slide(PEEK)
+        self._slide(PEEK, ms=_PEEK_MS)
         self._after(int(load_config(self.root_dir)["notch"]["peek_ms"]), self.open)
 
     def open(self, tile: str | None = None):  # pragma: no cover
         if self.model.state == HIDDEN:
             self._win.deiconify()
-        self._slide(OPEN, tile)
+        self._slide(OPEN, tile, ms=_EXPAND_MS)
         self._schedule_autohide()
 
     def dismiss(self):  # pragma: no cover
@@ -331,9 +349,9 @@ class NotchWindow:
         self._close_entry()
         if self.model.state == HIDDEN:
             return
-        self._slide(HIDDEN)
+        self._slide(HIDDEN, ms=_COLLAPSE_MS)
         if self._win:
-            self._win.after(_SLIDE_MS + 40, self._park)
+            self._win.after(_COLLAPSE_MS + 40, self._park)
 
     def _park(self):  # pragma: no cover
         if self.model.state == HIDDEN and self._win:
@@ -371,21 +389,48 @@ class NotchWindow:
             self._win.destroy()
 
     # --- drawing ---------------------------------------------------------
-    def _slide(self, state: str, tile: str | None = None):  # pragma: no cover
+    def _slide(self, state: str, tile: str | None = None, ms: int | None = None):  # pragma: no cover
+        """Animate to a state on after() frames. Never blocks the Tk loop.
+
+        Tk has no compositor, so the window is stepped instead: 26 frames of a
+        spring curve, each drawn and then scheduled. Peek, expand and collapse
+        have their own timings.
+        """
         with self._lock:
             from_state = self.model.state
         self.model.show(state, tile)
-        # Hidden is reached from either state; Tk has no compositor, so step it.
-        steps = max(1, len(slide_frames(0, 0, from_state, state)) - 1)
-        for i in range(steps + 1):
-            rect = geometry(self._screen_w(), self._screen_h(), state, i / steps, from_state)
-            self._place(rect)
-            self._draw(rect)
-            try:
-                self._win.update_idletasks()
-            except Exception:
-                pass
-            time.sleep(_SLIDE_MS / 1000 / steps)
+        if ms is None:
+            ms = {PEEK: _PEEK_MS, OPEN: _EXPAND_MS, HIDDEN: _COLLAPSE_MS}.get(state, _EXPAND_MS)
+        self._anim = {"from": from_state, "to": state, "i": 0, "n": _FRAMES, "ms": int(ms)}
+        self._step()
+
+    def _step(self):  # pragma: no cover
+        a = self._anim
+        if not a or not self._win:
+            return
+        p = spring(a["i"] / a["n"])
+        rect = geometry(self._screen_w(), self._screen_h(), a["to"], p, a["from"])
+        self._place(rect)
+        self._draw(rect)
+        a["i"] += 1
+        if a["i"] <= a["n"]:
+            self._win.after(max(1, a["ms"] // a["n"]), self._step)
+            return
+        self._anim = None
+        self._echo(a["to"])
+
+    def _echo(self, state: str) -> None:  # pragma: no cover
+        """Tell the host what is actually on screen. It cannot see the window."""
+        if not self.echo:
+            return
+        line = {OPEN: "shown", PEEK: "peek", HIDDEN: "hidden"}.get(state)
+        if not line:
+            return
+        try:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
 
     def _screen_w(self) -> int:  # pragma: no cover
         return self._win.winfo_screenwidth() if self._win else 1920

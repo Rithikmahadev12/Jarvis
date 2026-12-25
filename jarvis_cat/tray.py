@@ -20,6 +20,15 @@ def _icon() -> QIcon:
     return QIcon(pix)
 
 
+def menu_items(ctrl) -> list[str]:
+    """The menu, in order, minus the labels that depend on live state."""
+    items = ["Talk to Jarvis", "Type to Jarvis", "Show / hide the cat"]
+    if os.environ.get("JARVIS_LAUNCHER"):
+        items.append("Update and restart")
+    items.append("Quit")
+    return items
+
+
 def make_tray(app, ctrl) -> QSystemTrayIcon:
     tray = QSystemTrayIcon(_icon(), app)
     menu = QMenu()
@@ -27,10 +36,11 @@ def make_tray(app, ctrl) -> QSystemTrayIcon:
     def summon_bar() -> None:
         if not ctrl.pet.isVisible():
             ctrl.summon()
-        ctrl.open_bar()
 
     menu.addAction("Talk to Jarvis", ctrl.on_double_clap)
-    menu.addAction("Type to Jarvis", summon_bar)
+    bar_act = QAction("Type to Jarvis", menu)
+    bar_act.triggered.connect(ctrl.open_textbar)
+    menu.addAction(bar_act)
     menu.addAction("Show / hide the cat", lambda: ctrl.set_look(ctrl.ghost))
     menu.addSeparator()
 
@@ -43,18 +53,18 @@ def make_tray(app, ctrl) -> QSystemTrayIcon:
         menu.addAction("Update and restart", restart)
     menu.addAction("Quit", ctrl.shutdown)
 
-    # The notch switch is built last so it can be rebuilt in place: the same
-    # switch is reachable by voice, so the label has to keep up with it.
-    notch_holder: dict = {}
+    # The notch switch is rebuilt in place on every open: the same switch is
+    # reachable by voice, and the label follows the island, not the config.
+    holder: dict = {"act": None, "sep": menu.actions()[3]}
 
     def refresh() -> None:
-        old = notch_holder.get("act")
+        old = holder.get("act")
         if old is not None:
             menu.removeAction(old)
         act = QAction(ctrl.notch.menu_label(), menu)
         act.triggered.connect(ctrl.toggle_notch)
-        notch_holder["act"] = act
-        menu.insertAction(menu.actions()[3], act)      # straight under the first separator
+        holder["act"] = act
+        menu.insertAction(holder["sep"], act)
 
     refresh()
     menu.aboutToShow.connect(refresh)

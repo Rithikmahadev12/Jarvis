@@ -245,9 +245,28 @@ def notch_child() -> int:
         return 1
 
 
+def textbar_child() -> int:
+    """Jarvis.exe --textbar-child: run only the text bar, as a second process."""
+    HOME.mkdir(parents=True, exist_ok=True)
+    load_env()
+    if not (CODE / "jarvis_cat").exists():
+        seed()
+    sys.path.insert(0, str(CODE))
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    try:
+        from jarvis_cat.textbar import main as run_bar
+        return run_bar()
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+
 def main() -> int:
     if "--notch-child" in sys.argv:
         return notch_child()
+    if "--textbar-child" in sys.argv:
+        return textbar_child()
     if not only_one("--restarted" in sys.argv):
         return 0
     HOME.mkdir(parents=True, exist_ok=True)

@@ -19,9 +19,11 @@ DEFAULTS: dict = {
     "session_id": "jarvis-cat",
     "claps": {
         "sensitivity": 1.0,   # higher = easier to trigger
-        "min_gap": 0.12,      # seconds between the two claps, lower bound
-        "max_gap": 0.75,      # seconds between the two claps, upper bound
+        "min_gap": 0.16,      # seconds between the two claps, lower bound
+        "max_gap": 0.45,      # seconds between the two claps, upper bound
         "cooldown": 1.5,      # dead time after a successful double clap
+        "peak_match": 1.5,    # the two claps may differ in loudness by at most this factor
+        "min_loud_blocks": 2, # a click is one block; a clap is at least two
     },
     "mic_device": None,       # sounddevice index or name; None = system default
     "look": "hidden",         # "hidden" = no cat, just Jarvis; "cat" = the desktop cat
