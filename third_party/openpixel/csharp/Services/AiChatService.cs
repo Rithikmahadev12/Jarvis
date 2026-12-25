@@ -334,6 +334,57 @@ namespace OpenPixel.Services
             string text = (raw ?? "").Trim();
             if (text.Length == 0) return;
 
+            // This is the Jarvis build of the island: the chat box talks to Jarvis.
+            SendToJarvis(state, text);
+        }
+
+        private static readonly HttpClient JarvisHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(150) };
+
+        private static void SendToJarvis(GlobalAppState state, string text)
+        {
+            lock (state.SyncRoot)
+            {
+                state.AiChatMessages.Add(new AiChatMessage { Role = "user", Content = text, AtMs = ConfigManager.GetTickMs() });
+                while (state.AiChatMessages.Count > 30) state.AiChatMessages.RemoveAt(0);
+                state.AiChatBusy = true;
+                state.AiChatError = "";
+                state.AiChatScroll = 0;
+                state.InlineInputText = "";
+            }
+            WindowsSystemHooks.RequestUiWake();
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:47824/ask");
+                    req.Headers.Add("X-Jarvis-Island", "1");
+                    req.Content = new StringContent(JsonSerializer.Serialize(new { text }), Encoding.UTF8, "application/json");
+                    using var res = await JarvisHttp.SendAsync(req).ConfigureAwait(false);
+                    res.EnsureSuccessStatusCode();
+                    using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    string reply = doc.RootElement.GetProperty("reply").GetString() ?? "";
+                    lock (state.SyncRoot)
+                    {
+                        state.AiChatMessages.Add(new AiChatMessage { Role = "assistant", Content = reply, AtMs = ConfigManager.GetTickMs() });
+                        while (state.AiChatMessages.Count > 30) state.AiChatMessages.RemoveAt(0);
+                        state.AiChatBusy = false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (state.SyncRoot)
+                    {
+                        state.AiChatError = "Jarvis app not reachable (" + ex.GetType().Name + "). Is it running?";
+                        state.AiChatBusy = false;
+                    }
+                }
+                WindowsSystemHooks.RequestUiWake();
+            });
+        }
+
+        private static void SendToLocalApp(GlobalAppState state, string text)
+        {
             var app = EnsureSelectedApp(state);
             if (app == null)
             {

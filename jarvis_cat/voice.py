@@ -147,6 +147,7 @@ class VoiceSession:
         self.busy_limit_s = float(busy_limit_s)
         self._det = UtteranceDetector(silence_s=silence_s, min_speech_s=min_speech_s)
         self.state = "off"
+        self._ambient: Optional[float] = None     # room noise, tracked while not listening
         self._last_activity = 0.0
         self._busy_since = 0.0
 
@@ -162,6 +163,7 @@ class VoiceSession:
         if self.state != "off":
             return
         self._det.reset()
+        self._det._floor = self._ambient
         self._last_activity = self._now(now)
         self.state = "listening"
 
@@ -181,6 +183,10 @@ class VoiceSession:
     def feed(self, block, now=None) -> None:
         now = self._now(now)
         if self.state == "off":
+            rms = float(np.sqrt(np.mean(np.square(np.asarray(block, dtype="float32"))))) if len(block) else 0.0
+            if rms > 0.0:          # falls fast to the quiet level, climbs slowly through speech
+                floor = self._ambient if self._ambient is not None else rms
+                self._ambient = max(1e-4, floor + (0.25 if rms < floor else 0.002) * (rms - floor))
             return
         if self.speaker is not None and getattr(self.speaker, "speaking", False):
             return                                   # deaf while the cat talks

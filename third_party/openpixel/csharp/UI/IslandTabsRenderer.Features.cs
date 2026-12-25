@@ -654,7 +654,7 @@ namespace OpenPixel.UI
             var installed = AiChatService.DetectInstalledApps();
             var activeApp = AiChatService.EnsureSelectedApp(state);
 
-            r.DrawTextStr("AI Assistant", new RectangleF(x, y - 1.0f, 150.0f, 22.0f), 14.5f, true, theme.TextPrimary);
+            r.DrawTextStr("Jarvis", new RectangleF(x, y - 1.0f, 150.0f, 22.0f), 14.5f, true, theme.TextPrimary);
 
             // Show chips for locally installed AI apps so the user can pick which one to connect to
             if (installed.Count > 0)
@@ -724,7 +724,7 @@ namespace OpenPixel.UI
                                 ? $"No local {activeApp.Name} CLI found. Click Connect for an API key, or use Ollama / LM Studio free."
                                 : $"Connected to {activeApp.Name} ({state.Settings.AiModel}) — toggle See Screen so AI can see your screen.";
                 FeatureEmpty(r, area.X, area.Y, area.Width, area.Height, "chatgpt",
-                    activeApp != null ? $"Ask {activeApp.Name}" : "No local AI found", subtitle, theme);
+                    "Ask Jarvis", "Type below. Jarvis answers here and out loud.", theme);
             }
             else
             {
@@ -780,7 +780,7 @@ namespace OpenPixel.UI
             }
 
             FeatureInput(r, state, theme, new RectangleF(x, y + 250.0f, w, 32.0f), NotchInputKind.AiChat,
-                state.AiChatBusy ? "Waiting for a reply…" : "Ask your AI…", "Send",
+                state.AiChatBusy ? "Waiting for a reply…" : "Ask Jarvis…", "Send",
                 () => FeatureActions.BeginInput(state, NotchInputKind.AiChat),
                 () => FeatureActions.SubmitInlineInput(state), state.AiChatBusy);
 

@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_host, sysinfo, textbar, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_ask, notch_host, sysinfo, textbar, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -38,6 +38,22 @@ def look_command(text: str) -> Optional[bool]:
     if not m:
         return None
     return m.group(1).lower() in ("show", "bring back", "summon", "turn on", "enable")
+
+
+_WAKE_PREFIX = re.compile(r"^\s*(?:(?:hey|hay|ok|okay)[,.!\s]+)?jarvis\b[,.!?\s]*", re.I)
+_CAT_CALL = re.compile(r"^(?:the\s+)?(?:cat|kat)(?:\s*$|\s*[,.!?]+\s*)", re.I)
+
+
+def wake_phrase(text: str) -> tuple:
+    """(wants the cat, what is left to answer) from something said out loud."""
+    rest = (text or "").strip()
+    named = _WAKE_PREFIX.match(rest)
+    if named:
+        rest = rest[named.end():]
+    cat = _CAT_CALL.match(rest)
+    if cat:
+        return True, rest[cat.end():].strip()
+    return False, rest
 
 
 QUIPS = [
@@ -73,6 +89,7 @@ class Bridge(QObject):
     speech_done = Signal()
     voice_end = Signal(str)
     widget_spec = Signal(object, str)      # (spec dict or None, error text)
+    say_aloud = Signal(str)
 
 
 class Controller(QObject):
@@ -91,6 +108,7 @@ class Controller(QObject):
         self.pilot = None            # screen control, loaded on first use
         self.sketch = None
         self.bar = CommandBar(self.title)
+        self.ask_server = None        # the notch chat box posts here
         self.listener: Optional[ClapListener] = None
         self.stream: Optional[ApprovalStream] = None
         self.brain_ok, self.brain_msg = False, "starting"
@@ -177,10 +195,14 @@ class Controller(QObject):
         self.coach.tip.connect(self.on_coach_tip)
         self.coach.ended.connect(self.on_coach_ended)
         b.widget_spec.connect(self.on_widget_spec)
+        b.say_aloud.connect(self.speak)
 
     # ----- startup ------------------------------------------------------
     def start(self, show_now: bool, use_mic: bool) -> None:
         threading.Thread(target=self._boot_server, daemon=True).start()
+        self.ask_server = notch_ask.start(self.answer_from_notch)
+        if self.ask_server:          # the island has to be running before anything can be typed in it
+            threading.Thread(target=self.notch.wake, daemon=True).start()
         if use_mic:
             self.listener = voice.MicListener(
                 lambda: self.bridge.double_clap.emit(),
@@ -360,7 +382,7 @@ class Controller(QObject):
     def _sleep_ghost(self) -> None:
         if (self.ghost and self.pet.isVisible() and not self._waiting and not self.session.active and not self.current
                 and not self.bar.isVisible() and not self.speaker.speaking):
-            self.hide_cat()
+            self.hide_cat(keep_notch=True)
 
     def _boot_server(self) -> None:
         ok, msg = self.server.ensure_running()
@@ -450,14 +472,40 @@ class Controller(QObject):
         if self.vcfg["auto_listen_on_summon"] and self.listener:
             QTimer.singleShot(1000, self.start_conversation)
 
-    def hide_cat(self) -> None:
-        self.notch.dismiss()
+    def listen_quietly(self) -> None:
+        """Hey Jarvis or two claps: listen with no cat on screen; answers go to the notch."""
+        if not self.pet.isVisible():
+            self.ghost = True
+            self.pet.set_ghost(True)
+            self.pet.summon()
+            self.watcher.start()
+            threading.Thread(target=self._load_pending, daemon=True).start()
+        if not self.listener:
+            self.say("I can't hear you, no mic access", 4000)
+            return
+        if not self.session.active:
+            self.session.start()
+            self.say("Listening", 2500)      # silent: a spoken greeting would talk over you
+
+    def show_cat(self) -> None:
+        """"Hey Jarvis cat": bring the cat out for this visit, without changing the saved setting."""
+        self.ghost = False
+        self.pet.set_ghost(False)
+        self.pet.summon()
+        self.bubble.hide()
+        self.schedule_quip()
+
+    def hide_cat(self, keep_notch: bool = False) -> None:
+        if not keep_notch:
+            self.notch.dismiss()
         self.session.end("hidden")
         for w in (self.bar, self.card, self.bubble):
             w.hide()
         self.quip_timer.stop()
         self.watcher.stop()
         self.pet.dismiss()
+        self.ghost = str(self.cfg.get("look", "hidden")).lower() != "cat"
+        self.pet.set_ghost(self.ghost)
 
     def on_double_clap(self) -> None:
         self.notch.wake()                         # hey jarvis and the clap both drop the island
@@ -465,14 +513,8 @@ class Controller(QObject):
             self.speaker.stop()
             self.session.resume()
             return
-        if not self.pet.isVisible():
-            self.summon()
-        elif self.ghost and self.listener and not self.session.active:
-            self._greet()
-        elif self.bar.isVisible():
-            self.bar.hide()
-        else:
-            self.open_bar()
+        if not self.session.active:
+            self.listen_quietly()
 
     def show_menu(self, pos) -> None:
         menu = QMenu()
@@ -514,6 +556,8 @@ class Controller(QObject):
             self.pet.summon()
         if self.card.isVisible():
             return
+        if self.ghost and self.notch.card("Jarvis", text):
+            return                              # no cat: the notch is the screen
         self.bubble.say(text.replace("{t}", self.title), ttl)
         self.bubble.place_near(self.pet.cat_rect(), "above")
         self.pet.talk(min(3.0, 0.8 + len(text) / 25))
@@ -532,6 +576,20 @@ class Controller(QObject):
         """The tray's Own text bar: one window, no cat, same submit path."""
         if not self.textbar.open():
             self.open_bar()
+
+    def answer_from_notch(self, text: str) -> str:
+        """Runs on the listener's thread: answer what was typed in the notch, and read it out."""
+        if not text:
+            return ""
+        act = actions.parse_action(text)
+        if act:
+            ok, reply = actions.run(act)
+        elif not self.brain_ok:
+            reply = f"Jarvis server is offline. {self.brain_msg}"
+        else:
+            reply = guard.scrub(self.client.chat(text + "\n" + guard.NO_INVENTED_LINKS, ""))[0]
+        self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))
+        return reply
 
     def _textbar_submit(self, text: str) -> None:
         text = (text or "").strip()
@@ -742,6 +800,12 @@ class Controller(QObject):
                 self.pitch_idea(retry=True)
             else:
                 self.show_no_idea(text)
+            return
+        if self.ghost and not self.draft_pending and self.notch.card("Jarvis", text[:600]):
+            self.speak(voice.spoken_version(text, self.vcfg["max_spoken_chars"]) if kind == "reply"
+                       else f"Something went wrong, {self.title}.")
+            if self.ghost and not self.session.active:
+                QTimer.singleShot(8000, self._sleep_ghost)
             return
         self.pet.talk(2.5)
         buttons = [("Copy", lambda t=text: self.app.clipboard().setText(t), "")]
@@ -1066,6 +1130,12 @@ class Controller(QObject):
                 self.speaker.stop()
                 self.turn_over()
                 return
+        wants_cat, text = wake_phrase(text)
+        if wants_cat:
+            self.show_cat()
+        if not text:
+            self.turn_over()
+            return
         self.submit(text, spoken=True)
 
     # ----- hands-free conversation --------------------------------------
@@ -1288,6 +1358,8 @@ class Controller(QObject):
         self.shutting_down = True
         print("\n  powering down…")
         self.notch.stop()
+        if self.ask_server:
+            self.ask_server.shutdown()
         self.textbar.stop()
         self.session.end("shutdown")
         self.coach.stop("shutdown")
