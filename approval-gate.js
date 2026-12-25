@@ -256,7 +256,204 @@ function decideWatch({ id, choice } = {}) {
   return { ok: true, record: rec };
 }
 
+// ═══════════════════════════════════════════════════════════════
+// SECURITY — a fourth kind, its own store
+//
+// source "security": a security mail arrived on the owner's Gmail and the code
+// was pulled out of it. The words are lock / change / ignore. They collide with
+// nobody: call/email/skip is a disjoint set, and yes/no belongs to the face
+// watcher.
+//
+// Both new parsers only answer for ids that actually exist in their own store,
+// so a lead id can never be read as an idea id even though both are hex.
+// ═══════════════════════════════════════════════════════════════
+
+const SECURITY_STORE = path.join(DATA_DIR, "security.json");
+
+function readSecurity() {
+  try { return JSON.parse(fs.readFileSync(SECURITY_STORE, "utf8")); } catch { return []; }
+}
+function writeSecurity(list) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  try { fs.writeFileSync(SECURITY_STORE, JSON.stringify(list.slice(-200), null, 2)); } catch { /* non-fatal */ }
+}
+
+/** requestSecurity({ code, sender, subject, at, messageId }) */
+function requestSecurity(input = {}) {
+  const messageId = clean(input.messageId, 64);
+  if (!messageId) return { ok: false, reason: "no message id" };
+
+  const all = readSecurity();
+  if (all.some((r) => r.messageId === messageId)) {
+    return { ok: true, id: all.find((r) => r.messageId === messageId).id, request: all.find((r) => r.messageId === messageId), twice: true };
+  }
+
+  const rec = {
+    id: crypto.randomBytes(5).toString("hex"),
+    messageId,
+    status: "pending",
+    chosen: "",
+    action: "",
+    result: "",
+    sentAt: "",
+    createdAt: new Date().toISOString(),
+  };
+  Object.assign(rec, {
+    code: clean(input.code, 24),
+    sender: clean(input.sender, 160),
+    subject: clean(input.subject, 200),
+    at: clean(input.at, 40) || new Date().toISOString(),
+  });
+  all.push(rec);
+  writeSecurity(all);
+  return { ok: true, id: rec.id, request: rec };
+}
+
+const SECURITY_WORDS = new Set(["lock", "change", "ignore"]);
+
+/** "lock ab12cd34" / "change it" / "ignore all" → { choice, ids, all } or null. */
+function parseSecurity(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
+  const m = t.match(/^(lock|lockout|change|password|ignore|leave it)\b[\s,:-]*(.*)$/);
+  if (!m) return null;
+  let choice = m[1];
+  if (choice === "lockout") choice = "lock";
+  if (choice === "password") choice = "change";
+  if (choice === "leave it") choice = "ignore";
+  if (!SECURITY_WORDS.has(choice)) return null;
+
+  const tokens = (m[2] || "").replace(/[,.!&]/g, " ").split(/\s+/).filter(Boolean);
+  const live = pendingSecurity().map((r) => r.id);
+  const ids = tokens.filter((tok) => live.includes(tok));
+  const all = tokens.includes("all") || (!ids.length && tokens.every((tok) => /^(it|them|both|please|pls|now|the)$/.test(tok)));
+
+  if (!ids.length && !all) return null;
+  if (!ids.length && !live.length) return null;
+  return { choice, ids, all: all && !ids.length };
+}
+
+function pendingSecurity() { return readSecurity().filter((r) => r.status === "pending"); }
+function getSecurity(id) { return readSecurity().find((r) => r.id === id) || null; }
+
+function markSecurity(id, patch = {}) {
+  const all = readSecurity();
+  const rec = all.find((r) => r.id === id);
+  if (!rec) return false;
+  Object.assign(rec, patch);
+  writeSecurity(all);
+  return true;
+}
+
+/** decideSecurity({ id, choice }) — "changing" is a mid-state while we wait for a password. */
+function decideSecurity({ id, choice } = {}) {
+  if (!SECURITY_WORDS.has(String(choice))) return { ok: false, error: `say lock, change or ignore` };
+  const all = readSecurity();
+  const rec = all.find((r) => r.id === id);
+  if (!rec) return { ok: false, error: "no security alert with that code" };
+  if (rec.status !== "pending") return { ok: true, record: rec, twice: true };
+  rec.status = choice === "change" ? "changing" : "decided";
+  rec.chosen = choice;
+  rec.decidedAt = new Date().toISOString();
+  writeSecurity(all);
+  return { ok: true, record: rec };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// IDEAS — a fifth kind, its own store
+//
+// source "initiative": a money idea was formed and is waiting on do / skip.
+// "skip" is also a lead word, so parseIdea only claims an id that is live in
+// this store — a lead skip falls through to parseChoice untouched.
+// ═══════════════════════════════════════════════════════════════
+
+const IDEA_STORE = path.join(DATA_DIR, "idea-approvals.json");
+
+function readIdeas() {
+  try { return JSON.parse(fs.readFileSync(IDEA_STORE, "utf8")); } catch { return []; }
+}
+function writeIdeas(list) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  try { fs.writeFileSync(IDEA_STORE, JSON.stringify(list.slice(-100), null, 2)); } catch { /* non-fatal */ }
+}
+
+/** requestIdea({ id, title, why, targets, key }) — id comes in from the caller so it matches the ledger. */
+function requestIdea(input = {}) {
+  const id = clean(input.id, 32);
+  if (!id) return { ok: false, reason: "no id" };
+  if (!clean(input.title, 200)) return { ok: false, reason: "no title" };
+
+  const all = readIdeas();
+  const open = all.find((r) => r.id === id && r.status === "pending");
+  if (open) return { ok: true, id, request: open, twice: true };
+
+  const rec = {
+    id,
+    status: "pending",
+    chosen: "",
+    detail: "",
+    createdAt: new Date().toISOString(),
+  };
+  Object.assign(rec, {
+    title: clean(input.title, 200),
+    why: clean(input.why, 600),
+    key: clean(input.key, 60),
+    targets: Array.isArray(input.targets) ? input.targets.slice(0, 6) : [],
+  });
+  all.push(rec);
+  writeIdeas(all);
+  return { ok: true, id: rec.id, request: rec };
+}
+
+/** "do ab12cd34" / "skip ab12cd34" / "do all" → { choice, ids, all } or null. */
+function parseIdea(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/[.!]+$/, "");
+  const m = t.match(/^(do|build|ship|skip|drop)\b[\s,:-]*(.*)$/);
+  if (!m) return null;
+  let choice = m[1];
+  if (choice === "build" || choice === "ship") choice = "do";
+  if (choice === "drop") choice = "skip";
+
+  const tokens = (m[2] || "").replace(/[,.!&]/g, " ").split(/\s+/).filter(Boolean);
+  const live = pendingIdeas().map((r) => r.id);
+  const ids = tokens.filter((tok) => live.includes(tok));
+  const all = tokens.includes("all");
+
+  if (!ids.length && !all) return null;
+  return { choice, ids, all: all && !ids.length };
+}
+
+function pendingIdeas() { return readIdeas().filter((r) => r.status === "pending"); }
+function getIdea(id) { return readIdeas().find((r) => r.id === id) || null; }
+
+/** decideIdea({ id, choice }) — do moves it to approved, skip to dropped. */
+function decideIdea({ id, choice } = {}) {
+  if (!["do", "skip"].includes(String(choice))) return { ok: false, error: "say do or skip" };
+  const all = readIdeas();
+  const rec = all.find((r) => r.id === id);
+  if (!rec) return { ok: false, error: "no idea with that code" };
+  if (rec.status !== "pending") return { ok: true, record: rec, twice: true };
+  rec.status = choice === "do" ? "approved" : "dropped";
+  rec.chosen = choice;
+  rec.decidedAt = new Date().toISOString();
+  writeIdeas(all);
+  return { ok: true, record: rec };
+}
+
+/** finishIdea(id, 'shipped'|'failed', detail) — the outcome after execution. */
+function finishIdea(id, verdict, detail = "") {
+  const all = readIdeas();
+  const rec = all.find((r) => r.id === id);
+  if (!rec) return false;
+  rec.status = verdict;
+  rec.detail = clean(detail, 800);
+  rec.finishedAt = new Date().toISOString();
+  writeIdeas(all);
+  return true;
+}
+
 module.exports = {
   request, message, parseChoice, decide, pending, get, byLead, noteEnquiry, markDialled, CHOICES,
   requestWatch, watchMessage, parseWatch, decideWatch, pendingWatches, latestWatch,
+  requestSecurity, parseSecurity, decideSecurity, pendingSecurity, getSecurity, markSecurity,
+  requestIdea, parseIdea, decideIdea, pendingIdeas, getIdea, finishIdea,
 };

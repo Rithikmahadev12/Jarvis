@@ -52,10 +52,18 @@ const PROTECTED_FILES = new Set([
   "earn-lab.js", "persistence.js", ".env", "config.json",
   "data/wallet-policy.json", "data/approval-rules.json",
   "public/approval-pill.js", "public/approval-pill.html",
+  "approval-gate.js", "data/security.json", "data/idea-approvals.json",
+  "data/approvals.json", "data/face-approvals.json", "data/mutes.json",
+  "gmail-watch/index.js", "gmail-watch/password.js", "initiative/execute.js",
+  "keysupply/env-write.js", "keysupply/registry.js", "gev/host.js",
 ]);
+
+// Whole trees whose write-side hooks generated code must not rewrite: they
+// either write .env, drive a browser, or own a gate.
+const PROTECTED_PREFIXES = ["keysupply/", "face/", "gev/", "gmail-watch/", "initiative/", "wallet-keys/"];
 function isProtected(relFilePath) {
   const p = String(relFilePath || "").replace(/\\/g, "/").replace(/^\.?\//, "").toLowerCase();
-  return PROTECTED_FILES.has(p) || p.startsWith("wallet-keys/") || p.includes("..");
+  return PROTECTED_FILES.has(p) || PROTECTED_PREFIXES.some((pre) => p.startsWith(pre)) || p.includes("..");
 }
 
 const REPO   = process.env.GITHUB_REPO;
@@ -470,6 +478,7 @@ module.exports = {
   runSafeSelfHeal,
   isProtected,
   PROTECTED_FILES,
+  PROTECTED_PREFIXES,
   backupCurrentMain,
   rollbackTo,
   listBackups,

@@ -429,6 +429,18 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   // revamp-build Action sends. Returns null when it isn't one, so every
   // other flow (Earn approvals, normal chat) is untouched.
   if (role === "owner" && text) {
+    // Security alerts win: "lock ab12" / "change ab12", and a bare password
+    // line while we are mid-change. Its own word set, so nothing else fires.
+    try {
+      const sec = await require("./gmail-watch").handleReply(text);
+      if (sec) return sec;
+    } catch (e) { console.warn("[GMAIL-WATCH]", e.message); }
+    // Money ideas: "do ab12" / "skip ab12". parseIdea only claims ids that are
+    // live in its own store, so a lead "skip ab12" still falls through.
+    try {
+      const idea = await require("./initiative").handleReply(text);
+      if (idea) return idea;
+    } catch (e) { console.warn("[INITIATIVE]", e.message); }
     // "yes a3f9" answering "want me to call them?" must win over preview approval
     try {
       const decision = await require("./revamp-replies").processCallDecision(text);

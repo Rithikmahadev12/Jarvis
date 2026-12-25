@@ -66,6 +66,11 @@ function _gitCommit(dir, name) {
   try {
     execFileSync("git", ["add", "--", path.relative(__dirname, dir)], { cwd: __dirname, timeout: 15_000 });
     execFileSync("git", ["commit", "-m", `capability: add ${name} (auto-generated)`], { cwd: __dirname, timeout: 20_000 });
+    // A commit that never leaves the box is a capability Render cannot use, so
+    // push it too. Best-effort: a rejected push must not fail the generation.
+    try {
+      execFileSync("git", ["push", "origin", "HEAD"], { cwd: __dirname, timeout: 30_000 });
+    } catch (_) { /* pushed next time something else ships */ }
     return true;
   } catch (_) { return false; }
 }

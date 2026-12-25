@@ -397,6 +397,38 @@ app.use("/sites", express.static(SiteBuilder.SITES_DIR));
 app.use("/api/form", require("./routes/form"));
 app.use("/api/face", require("./routes/face"));
 
+// Google sign-in, started from WhatsApp: the link goes to his phone and the
+// callback spends a single-use nonce before it exchanges anything.
+const OAuthRoute = require("./routes/oauth");
+app.use("/api", OAuthRoute);
+
+// One owner channel for the two watchers below. The poller has the account in
+// hand; this looks it up, so both features can talk to him from anywhere.
+const ownerSend = async (text) => {
+  const owner = require("./whatsapp-manager").getOwnerAccount();
+  if (!owner || !owner.whatsappApiKey) return;
+  await require("./whatsapp-send").sendText(owner.whatsappApiKey, text);
+};
+OAuthRoute.setSender(ownerSend);
+
+// Security mail watch: silent until a security mail lands, then one text with
+// the code and the two things he can do about it.
+const GmailWatch = require("./gmail-watch");
+GmailWatch.setSender(ownerSend);
+GmailWatch.start({ key: "owner" });
+
+// Idea loop: only while nothing has been earned, and only what he says "do" to.
+const Initiative = require("./initiative");
+Initiative.setSender(ownerSend);
+Initiative.start({
+  sender: ownerSend,
+  ctx: async () => {
+    const st = await require("./earn").status().catch(() => null);
+    const q = require("./earn/bounties").load();
+    return { sol: st && st.sol, bounties: (q.jobs || []).length };
+  },
+});
+
 // GET /api/sites/:slug/download — zip a built site back up for the user.
 app.get("/api/sites/:slug/download", async (req, res) => {
   const slug = String(req.params.slug || "").replace(/[^a-zA-Z0-9_-]/g, "");

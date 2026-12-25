@@ -23,7 +23,15 @@ function isConfigured() {
 // Priority: GOOGLE_REDIRECT_BASE env var → Host header → localhost fallback
 function getRedirectUri(reqHost) {
   if (REDIRECT_BASE) return REDIRECT_BASE + CALLBACK_PATH;
-  if (reqHost)       return "https://" + reqHost + CALLBACK_PATH;
+  if (reqHost) {
+    // reqHost can arrive bare ("jarvis-6tig.onrender.com") or already
+    // scheme-qualified ("https://jarvis-6tig.onrender.com") — routes/oauth.js
+    // passes the latter. Prefixing blindly gives https://https://…
+    const base = /^https?:\/\//i.test(reqHost)
+      ? reqHost.replace(/\/+$/, "")
+      : "https://" + reqHost.replace(/\/+$/, "");
+    return base + CALLBACK_PATH;
+  }
   return "http://localhost:3000" + CALLBACK_PATH;
 }
 
