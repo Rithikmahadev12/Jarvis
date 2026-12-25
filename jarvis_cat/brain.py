@@ -75,7 +75,9 @@ class ServerManager:
         log = open(config.LOG_DIR / "server.log", "ab")
         kwargs: dict = {}
         if sys.platform == "win32":
-            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            # CREATE_NO_WINDOW: the exe is a GUI process with no console, so node.exe
+            # got a brand-new black terminal every time the server was started.
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000
         else:
             kwargs["start_new_session"] = True
         self.proc = subprocess.Popen([node, "server.js"], cwd=root, env=env,

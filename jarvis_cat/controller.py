@@ -365,6 +365,23 @@ class Controller(QObject):
             print("  brain   : checking /api/chat and /api/transcribe")
             chat_ok, stt_ok, why = self.server.preflight()
             if not chat_ok:
+                # A host that answers without /api/chat is the wrong host (or an old
+                # branch). Ask the other addresses we know before calling it dead.
+                for alt in (self.cfg.get("url_candidates") or []):
+                    if alt == self.cfg["server_url"] or not config.probe_brain(alt, timeout=15.0):
+                        continue
+                    print(f"  brain   : {alt} has /api/chat; switching to it")
+                    self.cfg["server_url"] = alt
+                    config.remember_url(alt)
+                    self.server = ServerManager(self.cfg)
+                    self.client = JarvisClient(self.cfg)
+                    ok2, msg2 = self.server.ensure_running()
+                    chat_ok, stt_ok, why = (self.server.preflight() if ok2
+                                            else (False, False, msg2))
+                    if chat_ok:
+                        ok, msg = ok2, msg2
+                        break
+            if not chat_ok:
                 ok, msg = False, (why or "the server can't answer /api/chat")
             elif not stt_ok:
                 msg = f"{msg}, but {why}"

@@ -44,7 +44,7 @@ from pathlib import Path
 DEFAULT_PORT = 47823
 CREATE_NO_WINDOW = 0x08000000
 TIMEOUT = 1.2            # seconds per call; the island is on this machine
-LAUNCH_GRACE = 8.0       # how long a started exe gets to open its port
+LAUNCH_GRACE = 25.0      # a cold .NET start is slow; 8 s gave up on a working island
 REACH_TTL = 1.0          # reachable() is cached this long, so visible() can call it
 BUILD_GRACE = 240.0      # a first compile from source is slow; a cached one is not
 
@@ -84,6 +84,13 @@ class Bridge:
         if self.root_dir:
             out += [Path(self.root_dir) / "openpixel" / name for name in SEARCH_NAMES]
             out.append(Path(self.root_dir) / "openpixel-out" / "JarvisPixel.exe")
+        # a hand build from tools/openpixel/build.ps1 usually lands in one of these
+        out.append(Path.cwd() / "openpixel-out" / "JarvisPixel.exe")
+        out.append(Path.home() / "Jarvis" / "openpixel-out" / "JarvisPixel.exe")
+        if getattr(sys, "frozen", False):
+            here = Path(sys.executable).resolve().parent
+            out += [here / "openpixel" / name for name in SEARCH_NAMES]
+            out.append(here / "openpixel-out" / "JarvisPixel.exe")
         data = _data_dir() / "openpixel"
         out += [data / name for name in SEARCH_NAMES]
         out.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "JarvisPixel" / "JarvisPixel.exe")

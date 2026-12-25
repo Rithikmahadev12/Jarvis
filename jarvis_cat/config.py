@@ -247,20 +247,56 @@ def url_candidates(cfg: dict | None = None) -> list:
         url = _clean(str(url))
         if url and url not in out:
             out.append(url)
+    # Hosts the repo .env already names. The baked address is often the wrong one (a
+    # proxy, an old service); the real Jarvis is usually one of these.
+    for key in ("JARVIS_PUBLIC_URL", "KEEP_ALIVE_URL", "STORE_BASE_URL"):
+        url = _clean(os.environ.get(key) or _dotenv(key) or "")
+        if url and url not in out:
+            out.append(url)
+    if "http://localhost:3000" not in out:
+        out.append("http://localhost:3000")
     return out
 
 
-def resolve_url(cfg: dict | None = None) -> str:
-    """First candidate that answers /health, in order. Dead ones are skipped and remembered past.
+def probe_brain(url: str, timeout: float = 4.0) -> bool:
+    """Does this address actually have /api/chat? A bad request is the cheap test:
+    the route answers 400 Missing fields, a host without it answers 404. /health
+    alone is not enough — the wrong host on the same account answers it too."""
+    import urllib.error
+    import urllib.request
+    target = _clean(url)
+    if not target:
+        return False
+    req = urllib.request.Request(target + "/api/chat", data=b"{}",
+                                 headers={"Content-Type": "application/json",
+                                          "User-Agent": "jarvis"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return getattr(r, "status", 200) in (200, 400, 422)
+    except urllib.error.HTTPError as exc:
+        return exc.code in (400, 422)
+    except Exception:
+        return False
 
-    Nothing answering keeps the configured address (or the last good one) so the
-    app still starts and can say the brain is offline, instead of starting with none.
+
+def resolve_url(cfg: dict | None = None) -> str:
+    """First candidate whose /api/chat exists, else the first that answers /health.
+
+    A host that answers its health check without the chat route is the failure this
+    exists for: the exe sat on it and reported "no /api/chat" on every boot.
     """
     candidates = url_candidates(cfg)
+    configured = _clean((cfg or {}).get("server_url") or "")
+    for url in candidates:
+        if probe_brain(url):
+            if url != configured:
+                print(f"  server  : {url} has /api/chat; using it")
+            remember_url(url)
+            return url
     for url in candidates:
         if probe_url(url):
-            if url != _clean((cfg or {}).get("server_url") or ""):
-                print(f"  server  : {url} is the one answering; using it")
+            if url != configured:
+                print(f"  server  : {url} answered a health check; using it")
             remember_url(url)
             return url
     if candidates:

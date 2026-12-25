@@ -28,9 +28,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+$dotnet = (Get-Command dotnet -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $dotnet) {
+    # winget and the SDK installer update the machine PATH, but a process that was
+    # already running (the Jarvis exe, an old shell) keeps the PATH it started with.
+    foreach ($p in @(
+            (Join-Path $env:ProgramFiles "dotnet\dotnet.exe"),
+            (Join-Path ${env:ProgramFiles(x86)} "dotnet\dotnet.exe"),
+            (Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"),
+            (Join-Path $env:USERPROFILE ".dotnet\dotnet.exe"))) {
+        if ($p -and (Test-Path $p)) { $dotnet = $p; break }
+    }
+}
+if (-not $dotnet) {
     throw "dotnet is not on PATH. Install the .NET 10 SDK, then run this again."
 }
+$env:PATH = (Split-Path $dotnet) + ";" + $env:PATH
 
 $src = Resolve-Path -Path $Source -ErrorAction SilentlyContinue
 if (-not $src) { throw "no OpenPixel source at $Source" }
@@ -48,7 +61,7 @@ $selfContained = if ($FrameworkDependent) { "false" } else { "true" }
 
 Push-Location $src
 try {
-    & dotnet publish OpenPixel.csproj -c Release -r win-x64 --self-contained $selfContained `
+    & $dotnet publish OpenPixel.csproj -c Release -r win-x64 --self-contained $selfContained `
         -o $out -p:PublishSingleFile=false -p:DebugType=none -p:SkipRootRefresh=true
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish exited $LASTEXITCODE" }
 }

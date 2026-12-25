@@ -115,6 +115,7 @@ class NotchHost:
             print("  notch   : OpenPixel is built; the next wake uses it")
             if self._backend == "tk":
                 self._backend = ""
+
     def _bridge_up(self) -> bool:
         return bool(self._backend == "openpixel" and self._bridge is not None and self._bridge.reachable())
 

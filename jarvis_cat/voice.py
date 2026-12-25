@@ -357,13 +357,17 @@ def server_voice(cfg: dict):
     After three failures in a row it stays quiet for a while instead of hammering a
     server that is down.
     """
-    base = (cfg.get("server_url") or "").rstrip("/")
-    if not base:
+    if not (cfg.get("server_url") or ""):
         return None
     user = cfg.get("user") or ""
     state = {"fails": 0, "pause_until": 0.0}
 
     def fetch(text: str):
+        # Read the address per call: boot can switch hosts after a preflight, and
+        # a closure that captured the old one kept asking the wrong server for audio.
+        base = (cfg.get("server_url") or "").rstrip("/")
+        if not base:
+            return None
         if time.time() < state["pause_until"]:
             return None
         body = json.dumps({"text": text, "user": user}).encode("utf-8")
@@ -482,8 +486,10 @@ class Speaker:
 
     def _run_command(self, gen: int, command, text: str, stop_evt: threading.Event) -> bool:
         try:
+            flags = 0x08000000 if sys.platform.startswith("win") else 0   # no PowerShell flash
             proc = subprocess.Popen(command, stdin=subprocess.PIPE,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    creationflags=flags)
         except Exception:
             return False
         with self._lock:
