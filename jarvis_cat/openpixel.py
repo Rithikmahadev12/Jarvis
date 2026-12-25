@@ -261,6 +261,13 @@ class Bridge:
         except Exception:
             pass
 
+    def dismiss(self) -> bool:
+        """Jarvis-local hide: the loopback API has none, so this closes the
+        instance Jarvis started. An OpenPixel the user already had running is
+        left alone and falls back to its own auto-hide, which clears the pixels."""
+        self.shutdown()
+        return True
+
     # --- the verbs --------------------------------------------------------
     def notify(self, title: str, text: str = "", app: str = "Jarvis") -> bool:
         return self.get("/notify", {"app": app, "title": title, "text": text}) is not None
