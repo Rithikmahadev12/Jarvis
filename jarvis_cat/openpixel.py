@@ -241,7 +241,10 @@ class Bridge:
             return False
         try:
             flags = CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
-            self._proc = subprocess.Popen([exe], close_fds=True, creationflags=flags,
+            # --no-install: without it the island takes itself for a lone installer exe
+            # (it looks for OpenPixel.dll, ours is JarvisPixel.dll), copies only the exe
+            # to Programs\\OpenPixel and quits, so its port never opens.
+            self._proc = subprocess.Popen([exe, "--no-install"], close_fds=True, creationflags=flags,
                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL)
             self.started_by_us = True
@@ -253,7 +256,9 @@ class Bridge:
             time.sleep(0.25)
             if self.reachable():
                 return True
-        self.last_error = self.last_error or "started, but its loopback port never opened"
+        code = self._proc.poll()
+        ended = "" if code is None else " (it exited with code %s)" % code
+        self.last_error = "%s started, but port %d never opened%s" % (exe, self.port, ended)
         return False
 
     def shutdown(self) -> None:
