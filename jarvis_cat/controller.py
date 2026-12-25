@@ -90,6 +90,7 @@ class Bridge(QObject):
     voice_end = Signal(str)
     widget_spec = Signal(object, str)      # (spec dict or None, error text)
     say_aloud = Signal(str)
+    notch_task = Signal(str, str)
 
 
 class Controller(QObject):
@@ -196,6 +197,7 @@ class Controller(QObject):
         self.coach.ended.connect(self.on_coach_ended)
         b.widget_spec.connect(self.on_widget_spec)
         b.say_aloud.connect(self.speak)
+        b.notch_task.connect(self.run_notch_task)
 
     # ----- startup ------------------------------------------------------
     def start(self, show_now: bool, use_mic: bool) -> None:
@@ -242,11 +244,11 @@ class Controller(QObject):
             self.summon()
 
     # ----- hands: see the screen, click, teach --------------------------
-    def _handle_pilot(self, text: str, spoken: bool) -> bool:
+    def _handle_pilot(self, text: str, spoken: bool, force: str = "") -> bool:
         if not text or text.startswith("@"):
             return False
         from . import pilot
-        kind = pilot.parse(text)
+        kind = force or pilot.parse(text)
         if kind is None or (kind == "stop" and not (self.pilot and self.pilot.busy)):
             return False
         self.voice_turn = spoken or self.session.active
@@ -263,11 +265,15 @@ class Controller(QObject):
             self.pilot.finished.connect(self._pilot_done)
             self.pilot.fallback.connect(self._pilot_fallback)
             self.pilot.refused.connect(self._pilot_refused)
+        if not self.pilot.busy:                   # Skydive runs on Gemini Live
+            hands_cfg = self.cfg.get("hands") or {}
+            self.pilot.cfg = {**hands_cfg, "provider": "gemini-live"} if force else hands_cfg
         why = "I'm still on the last one. Say stop to cancel it." if self.pilot.busy else self.pilot.problem()
-        if why and not self.pilot.busy and self.brain_ok:
+        if why and not force and not self.pilot.busy and self.brain_ok:
             self._pilot_fallback(text, why)
             return True
         if why:
+            self._notch_finish(why)
             self.say(why, 6000)
             self.speak(why)
             return True
@@ -279,6 +285,7 @@ class Controller(QObject):
 
     def _pilot_fallback(self, task: str, why: str) -> None:
         """Screen control is broken (no key, outage, limit): let Jarvis's normal brain answer."""
+        self._notch_finish(f"Skydive couldn't do it, so I'm passing it to Jarvis chat. {why}")
         print(f"  hands   : falling back to Jarvis chat ({why})")
         if not self.brain_ok:
             self._pilot_done(why)
@@ -292,6 +299,7 @@ class Controller(QObject):
 
     def _pilot_refused(self, task: str, words: str) -> None:
         """The hands model did nothing useful and said no: ask the unrestricted sandbox chat instead."""
+        self._notch_finish(f"Skydive couldn't do it, so I'm passing it to Jarvis chat. {words}")
         print(f"  hands   : refused ({words[:80]}), asking the sandbox chat")
         msg = (f"{task}\n[The screen-control model could not do this and said: {words}. "
                "You cannot click or type on the PC. Answer the request as best you can, and do not claim "
@@ -328,6 +336,7 @@ class Controller(QObject):
                                   ("Allow", lambda: done(True), "primary")]}, urgent=True)
 
     def _pilot_done(self, summary: str) -> None:
+        self._notch_finish(summary or "Done.")
         if not summary:
             self.turn_over()
             return
@@ -577,10 +586,36 @@ class Controller(QObject):
         if not self.textbar.open():
             self.open_bar()
 
-    def answer_from_notch(self, text: str) -> str:
+    def run_notch_task(self, text: str, mode: str) -> None:
+        """Skydive from the island, on the Qt thread."""
+        if mode == "stop":
+            if self.pilot:
+                self.pilot.stop()
+            return
+        try:
+            self._handle_pilot(text, False, force="guide" if mode == "guide" else "act")
+        except Exception as exc:
+            self._notch_finish(f"Skydive couldn't start: {type(exc).__name__}: {exc}")
+
+    def _notch_finish(self, message: str) -> None:
+        done = getattr(self, "_notch_done", None)
+        if done:
+            self._notch_done, self._notch_result = None, message
+            done.set()
+
+    def answer_from_notch(self, text: str, mode: str = "") -> str:
         """Runs on the listener's thread: answer what was typed in the notch, and read it out."""
+        if mode == "stop":
+            self.bridge.notch_task.emit("", "stop")
+            return "Stopping."
         if not text:
             return ""
+        if mode in ("skydive", "guide"):
+            if getattr(self, "_notch_done", None):
+                return "I'm still on the last one. Press Stop to cancel it."
+            done = self._notch_done = threading.Event()
+            self.bridge.notch_task.emit(text, mode)
+            return self._notch_result if done.wait(140) else "Still working. Press Stop to cancel."
         act = actions.parse_action(text)
         if act:
             ok, reply = actions.run(act)

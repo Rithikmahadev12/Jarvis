@@ -85,6 +85,8 @@ class NotchHost:
 
     def _resolve(self) -> str:
         """The backend for this session. A degraded one stays degraded."""
+        if self._backend == "tk" and self._pref() != "tk" and self._bridge is not None and self._bridge.reachable():
+            self._retire_tk()                     # the island came up late: only one notch
         if self._backend:
             return self._backend
         if self._pref() == "tk":
@@ -107,6 +109,20 @@ class NotchHost:
         if self._backend != "tk":
             print(f"  notch   : OpenPixel unavailable ({reason}); using the built-in island")
         self._backend = "tk"
+
+    def _retire_tk(self) -> None:
+        """Close the built-in island and hand over to JarvisPixel."""
+        self.send("quit")
+        self.proc = None
+        self._backend = "openpixel"
+
+    def _watch_for_island(self, proc) -> None:
+        while proc is self.proc and proc.poll() is None:
+            time.sleep(2.0)
+            if self._pref() != "tk" and self._bridge is not None and self._bridge.reachable():
+                if proc is self.proc:
+                    self._retire_tk()
+                return
 
     def _build_soon(self, bridge) -> None:
         """A first publish takes minutes. The Tk island shows while it runs, then
@@ -143,6 +159,7 @@ class NotchHost:
             self.proc = None
             return False
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        threading.Thread(target=self._watch_for_island, args=(self.proc,), daemon=True).start()
         return True
 
     def _read(self, proc: subprocess.Popen) -> None:

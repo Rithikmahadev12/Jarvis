@@ -340,6 +340,24 @@ namespace OpenPixel.Services
 
         private static readonly HttpClient JarvisHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(150) };
 
+        // "" = chat, "skydive" = Jarvis uses the mouse and keyboard, "guide" = it only points.
+        public static string JarvisMode = "";
+
+        public static void StopSkydive()
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:47824/ask");
+                    req.Headers.Add("X-Jarvis-Island", "1");
+                    req.Content = new StringContent("{\"text\":\"\",\"mode\":\"stop\"}", Encoding.UTF8, "application/json");
+                    using var res = await JarvisHttp.SendAsync(req).ConfigureAwait(false);
+                }
+                catch (Exception) { }
+            });
+        }
+
         private static void SendToJarvis(GlobalAppState state, string text)
         {
             lock (state.SyncRoot)
@@ -359,7 +377,7 @@ namespace OpenPixel.Services
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:47824/ask");
                     req.Headers.Add("X-Jarvis-Island", "1");
-                    req.Content = new StringContent(JsonSerializer.Serialize(new { text }), Encoding.UTF8, "application/json");
+                    req.Content = new StringContent(JsonSerializer.Serialize(new { text, mode = JarvisMode }), Encoding.UTF8, "application/json");
                     using var res = await JarvisHttp.SendAsync(req).ConfigureAwait(false);
                     res.EnsureSuccessStatusCode();
                     using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync().ConfigureAwait(false));

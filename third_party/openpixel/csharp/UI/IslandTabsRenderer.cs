@@ -643,7 +643,7 @@ namespace OpenPixel.UI
                     PanelId.Workflows => "Workflows — run a GitHub workflow, owner account only",
                     PanelId.Terminal => "Terminal — Quick command runner",
                     PanelId.GitHub => "GitHub — Repo notifications & pull requests",
-                    PanelId.AiChat => "AI Chat — Ask questions without leaving your app",
+                    PanelId.AiChat => "Jarvis — chat or Skydive",
                     PanelId.AiUsage => "AI Usage — Track token & model usage",
                     PanelId.Discord => "Discord — Voice status & quick mute/deafen",
                     PanelId.Memory => "RAM Optimizer — Free up memory & trim heavy apps",
@@ -1580,7 +1580,7 @@ namespace OpenPixel.UI
             LiquidGlassRenderer r, GlobalAppState state,
             float cardLeft, float cardTop, float cardWidth, ThemeSpec theme, Action onOpenSettings)
         {
-            string[] icons = { "music", "globe", "bell", "message-circle", "folder", "clipboard", "layout-grid", "sliders-horizontal", "grip-horizontal", "headphones", "smartphone", "terminal", "github", "chatgpt", "cpu", "discord", "file-text", "image", "zap" };
+            string[] icons = { "music", "globe", "bell", "message-circle", "folder", "clipboard", "layout-grid", "sliders-horizontal", "grip-horizontal", "headphones", "smartphone", "terminal", "github", "sparkles", "cpu", "discord", "file-text", "image", "zap" };
             var order = state.Settings.PanelOrder;
             int actualCount = order?.Count ?? 0;
             var pinnedWidgets = state.Settings.PinnedNotchWidgets;

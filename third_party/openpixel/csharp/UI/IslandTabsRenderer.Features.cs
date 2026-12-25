@@ -651,80 +651,27 @@ namespace OpenPixel.UI
             LiquidGlassRenderer r, GlobalAppState state,
             float x, float y, float w, ThemeSpec theme, float timeSec)
         {
-            var installed = AiChatService.DetectInstalledApps();
-            var activeApp = AiChatService.EnsureSelectedApp(state);
-
             r.DrawTextStr("Jarvis", new RectangleF(x, y - 1.0f, 150.0f, 22.0f), 14.5f, true, theme.TextPrimary);
 
-            // Show chips for locally installed AI apps so the user can pick which one to connect to
-            if (installed.Count > 0)
+            string[] modes = { "", "skydive", "guide" };
+            string[] names = { "Chat", "Skydive", "Show me" };
+            for (int i = 0; i < modes.Length; i++)
             {
-                float chipX = x;
-                float chipY = y + 23.0f;
-                for (int i = 0; i < installed.Count && chipX < x + w - 58.0f; i++)
-                {
-                    var app = installed[i];
-                    float cw = Math.Clamp(app.Name.Length * 6.5f + 16.0f, 48.0f, 78.0f);
-                    bool selected = activeApp != null && activeApp.Id.Equals(app.Id, StringComparison.OrdinalIgnoreCase);
-                    string capId = app.Id;
-                    FeatureChip(r, state, "ai-app-" + capId, app.Name, new RectangleF(chipX, chipY, cw, 20.0f), theme, selected,
-                        () => AiChatService.SelectInstalledApp(state, capId));
-                    chipX += cw + 5.0f;
-                }
+                string mode = modes[i];
+                FeatureChip(r, state, "jarvis-mode-" + i, names[i], new RectangleF(x + i * 81.0f, y + 23.0f, 76.0f, 20.0f), theme,
+                    AiChatService.JarvisMode == mode,
+                    () => { AiChatService.JarvisMode = mode; WindowsSystemHooks.RequestUiWake(); });
             }
-            else
-            {
-                r.DrawTextStr("No local AI apps detected", new RectangleF(x, y + 23.0f, w - 70.0f, 16.0f), 8.8f, false, theme.TextMuted);
-            }
-
-            if (activeApp != null)
-            {
-                // Read-only "See Screen" vision toggle chip (sends a snapshot of your screen with each question)
-                var screenChip = new RectangleF(x + w - 150.0f, y + 1.0f, 76.0f, 22.0f);
-                FeatureChip(r, state, "ai-vision", state.AiScreenVisionEnabled ? "Screen On" : "See Screen", screenChip, theme,
-                    state.AiScreenVisionEnabled,
-                    () =>
-                    {
-                        state.AiScreenVisionEnabled = !state.AiScreenVisionEnabled;
-                        WindowsSystemHooks.RequestUiWake();
-                    });
-
-                if (activeApp.IsInteractiveOnlyCli && activeApp.HasLocalCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state)))
-                {
-                    r.DrawTextStr("TUI Ready", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else if (activeApp.HasHeadlessCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state)))
-                {
-                    r.DrawTextStr("CLI Ready", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else if (activeApp.Id.Equals("Ollama", StringComparison.OrdinalIgnoreCase) ||
-                         activeApp.Id.Equals("LMStudio", StringComparison.OrdinalIgnoreCase))
-                {
-                    r.DrawTextStr("Free Local", new RectangleF(x + w - 70.0f, y + 3.0f, 70.0f, 16.0f), 8.2f, true, Color.FromArgb(255, 48, 209, 88), mono: true, hAlign: StringAlignment.Far);
-                }
-                else
-                {
-                    bool needs = AiChatService.NeedsKey(state);
-                    var connChip = new RectangleF(x + w - 68.0f, y + 1.0f, 68.0f, 22.0f);
-                    FeatureChip(r, state, "ai-key", needs ? "Connect" : "Connected", connChip, theme, needs,
-                        () => FeatureActions.EditAiKey(state));
-                }
-            }
+            FeatureChip(r, state, "jarvis-stop", "Stop", new RectangleF(x + w - 60.0f, y + 23.0f, 60.0f, 20.0f), theme, false,
+                () => AiChatService.StopSkydive());
 
             var area = new RectangleF(x, y + 48.0f, w, 180.0f);
             if (state.AiChatMessages.Count == 0)
             {
-                string subtitle = activeApp == null
-                    ? "Install ChatGPT, Claude, Gemini, Freebuff, Ollama, or LM Studio to connect."
-                    : activeApp.IsInteractiveOnlyCli && activeApp.HasLocalCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state))
-                        ? $"{activeApp.Name} runs free in Terminal (no API key). Send a prompt to copy it & launch {activeApp.Name}."
-                        : activeApp.HasHeadlessCli && string.IsNullOrWhiteSpace(AiChatService.CurrentKey(state))
-                            ? $"Connected directly to local {activeApp.Name} CLI (no API key) — toggle See Screen for visual questions."
-                            : AiChatService.NeedsKey(state)
-                                ? $"No local {activeApp.Name} CLI found. Click Connect for an API key, or use Ollama / LM Studio free."
-                                : $"Connected to {activeApp.Name} ({state.Settings.AiModel}) — toggle See Screen so AI can see your screen.";
-                FeatureEmpty(r, area.X, area.Y, area.Width, area.Height, "chatgpt",
-                    "Ask Jarvis", "Type below. Jarvis answers here and out loud.", theme);
+                string subtitle = AiChatService.JarvisMode == "skydive" ? "Tell Jarvis a task. It uses your mouse and keyboard."
+                    : AiChatService.JarvisMode == "guide" ? "Ask how to do something. Jarvis points it out."
+                    : "Type below. Jarvis answers here and out loud.";
+                FeatureEmpty(r, area.X, area.Y, area.Width, area.Height, "sparkles", "Ask Jarvis", subtitle, theme);
             }
             else
             {
@@ -753,7 +700,7 @@ namespace OpenPixel.UI
                         ? Color.FromArgb(48, theme.Accent.R, theme.Accent.G, theme.Accent.B)
                         : FeatureSurface(theme));
                     if (!user) r.DrawRoundedRect(bubble, 10.0f, FeatureBorder(theme), 1.0f);
-                    r.DrawTextStr(user ? "YOU" : "AI", new RectangleF(bx + 8.0f, by - 1.0f, 40.0f, 11.0f),
+                    r.DrawTextStr(user ? "YOU" : "JARVIS", new RectangleF(bx + 8.0f, by - 1.0f, 40.0f, 11.0f),
                         7.3f, true, user ? theme.Accent : FeatureInk(theme, 130), mono: true);
                     r.DrawTextStr(msg.Content ?? "", new RectangleF(bubble.X + 9.0f, bubble.Y + 4.0f,
                         bubble.Width - 18.0f, bubble.Height - 8.0f), 9.5f, false, theme.TextPrimary,

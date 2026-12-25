@@ -308,7 +308,7 @@ namespace OpenPixel.UI
                 _state.ActivePanel = PanelId.Discord;
                 _onOpenIsland?.Invoke();
             });
-            Add("op:aichat", "Open AI Chat", "Chat with local AI in Notch", "ai chat llm claude gemini freebuff", "OpenPixel", "sparkles", ItemKind.OpenPixel, 80, () =>
+            Add("op:aichat", "Jarvis", "Chat or Skydive with Jarvis in the notch", "jarvis ai chat skydive", "OpenPixel", "sparkles", ItemKind.OpenPixel, 1000, () =>
             {
                 _state.ActivePanel = PanelId.AiChat;
                 _onOpenIsland?.Invoke();

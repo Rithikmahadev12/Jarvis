@@ -21,8 +21,9 @@ def start(answer, port: int = PORT):
                     return
                 try:
                     size = min(int(self.headers.get("Content-Length") or 0), 20000)
-                    text = str(json.loads(self.rfile.read(size))["text"]).strip()
-                    reply = answer(text)
+                    data = json.loads(self.rfile.read(size))
+                    text, mode = str(data["text"]).strip(), str(data.get("mode") or "")
+                    reply = answer(text, mode) if mode else answer(text)
                 except Exception as exc:
                     reply = f"Jarvis couldn't answer: {type(exc).__name__}: {exc}"
                 body = json.dumps({"reply": reply}).encode("utf-8")
