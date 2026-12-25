@@ -49,7 +49,7 @@ $selfContained = if ($FrameworkDependent) { "false" } else { "true" }
 Push-Location $src
 try {
     & dotnet publish OpenPixel.csproj -c Release -r win-x64 --self-contained $selfContained `
-        -o $out -p:PublishSingleFile=false -p:DebugType=none
+        -o $out -p:PublishSingleFile=false -p:DebugType=none -p:SkipRootRefresh=true
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish exited $LASTEXITCODE" }
 }
 finally {

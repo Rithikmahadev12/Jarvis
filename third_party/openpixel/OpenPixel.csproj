@@ -86,10 +86,10 @@
       <RootAppDir>$(MSBuildProjectDirectory)\</RootAppDir>
     </PropertyGroup>
     <ItemGroup>
-      <RootAppFiles Include="$(TargetDir)OpenPixel.exe" />
-      <RootAppFiles Include="$(TargetDir)OpenPixel.dll" />
-      <RootAppFiles Include="$(TargetDir)OpenPixel.deps.json" />
-      <RootAppFiles Include="$(TargetDir)OpenPixel.runtimeconfig.json" />
+      <RootAppFiles Include="$(TargetDir)$(AssemblyName).exe" />
+      <RootAppFiles Include="$(TargetDir)$(AssemblyName).dll" />
+      <RootAppFiles Include="$(TargetDir)$(AssemblyName).deps.json" />
+      <RootAppFiles Include="$(TargetDir)$(AssemblyName).runtimeconfig.json" />
       <RootAppFilesAtRoot Include="@(RootAppFiles->'$(RootAppDir)%(Filename)%(Extension)')" />
     </ItemGroup>
 
@@ -98,7 +98,7 @@
 
     <PropertyGroup>
       <_RootAppFilesExist>false</_RootAppFilesExist>
-      <_RootAppFilesExist Condition="Exists('$(RootAppDir)OpenPixel.exe') and Exists('$(RootAppDir)OpenPixel.dll') and Exists('$(RootAppDir)OpenPixel.deps.json') and Exists('$(RootAppDir)OpenPixel.runtimeconfig.json')">true</_RootAppFilesExist>
+      <_RootAppFilesExist Condition="Exists('$(RootAppDir)$(AssemblyName).exe') and Exists('$(RootAppDir)$(AssemblyName).dll') and Exists('$(RootAppDir)$(AssemblyName).deps.json') and Exists('$(RootAppDir)$(AssemblyName).runtimeconfig.json')">true</_RootAppFilesExist>
     </PropertyGroup>
 
     <!-- Compare every file, not just the apphost: OpenPixel.exe is generic and
@@ -117,12 +117,12 @@
     <Message Condition="'$(_RootAppNeedsRefresh)' == 'true'" Importance="high" Text="Replacing root OpenPixel.exe with the new build." />
 
     <!-- Stale copies mean the app is running: close it so the files can be written. -->
-    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM OpenPixel.exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
+    <Exec Condition="'$(_RootAppNeedsRefresh)' == 'true'" Command="taskkill /F /IM $(AssemblyName).exe" IgnoreExitCode="true" ContinueOnError="WarnAndContinue" StandardOutputImportance="low" StandardErrorImportance="low" />
 
     <!-- Retries cover the moment while a terminated app releases its handles. -->
     <Copy Condition="'$(_RootAppNeedsRefresh)' == 'true'" SourceFiles="@(RootAppFiles)" DestinationFolder="$(MSBuildProjectDirectory)" Retries="10" RetryDelayMilliseconds="300" />
 
-    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)OpenPixel.dll')">
+    <GetFileHash Files="@(RootAppFilesAtRoot)" Algorithm="SHA256" Condition="Exists('$(RootAppDir)$(AssemblyName).dll')">
       <Output TaskParameter="Items" ItemName="_RootAppHashesAfter" />
     </GetFileHash>
     <Error Condition="'@(_FreshAppHashes->'%(Filename)%(Extension)=%(FileHash)')' != '@(_RootAppHashesAfter->'%(Filename)%(Extension)=%(FileHash)')'" Text="The root OpenPixel.exe/dll could not be replaced with the new build (still locked by another process)." />
@@ -131,7 +131,7 @@
          their managed assemblies and native loaders (under runtimes/<rid>/native)
          next to the root OpenPixel.exe so it stays runnable standalone. -->
     <ItemGroup>
-      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)OpenPixel.dll" />
+      <RootRuntimeDlls Include="$(TargetDir)*.dll" Exclude="$(TargetDir)$(AssemblyName).dll" />
       <RootWebNative Include="$(TargetDir)runtimes\**\*.*" />
       <RootRuntimeDllTarget Include="@(RootRuntimeDlls->'$(RootAppDir)%(Filename)%(Extension)')" />
       <RootWebNativeTarget Include="@(RootWebNative->'$(RootAppDir)runtimes\%(RecursiveDir)%(Filename)%(Extension)')" />
