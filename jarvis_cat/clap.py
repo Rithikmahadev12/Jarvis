@@ -48,7 +48,7 @@ MAX_PRE = 0.20                   # pre-onset rms must stay under this share of t
 MIN_DECAY_MS = 2.0               # ms for the burst to fall 12 dB; snaps ring shorter than this
 MAX_LOUD_BLOCKS = 5              # blocks above 30% of peak, out of the first 10
 REJECT_HOLD_S = 0.35             # quiet needed after a rejected sound before a clap can start a pair
-PEAK_MATCH = 5.0                 # two claps may differ in loudness by at most this factor
+PEAK_MATCH = 2.0                 # two claps may differ in loudness by at most this factor
 
 
 def decay_ms(window: np.ndarray) -> float:

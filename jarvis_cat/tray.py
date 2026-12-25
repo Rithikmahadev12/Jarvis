@@ -51,7 +51,7 @@ def make_tray(app, ctrl) -> QSystemTrayIcon:
         old = notch_holder.get("act")
         if old is not None:
             menu.removeAction(old)
-        act = QAction("Turn the notch off" if ctrl.notch.enabled() else "Turn the notch on", menu)
+        act = QAction(ctrl.notch.menu_label(), menu)
         act.triggered.connect(ctrl.toggle_notch)
         notch_holder["act"] = act
         menu.insertAction(menu.actions()[3], act)      # straight under the first separator

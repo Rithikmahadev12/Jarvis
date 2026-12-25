@@ -319,8 +319,9 @@ class Controller(QObject):
             print(f"  notch   : {'on' if on else 'off'}")
 
     def toggle_notch(self) -> None:
-        on = self.notch.toggle()
-        print(f"  notch   : {'on' if on else 'off'}")
+        """One switch, labelled by the host: on, hide, or bring it back."""
+        on = self.notch.menu_action()
+        print(f"  notch   : {self.notch.menu_label().lower()}")
         if self.pet.isVisible():
             self.say("Notch is up." if on else "Notch off.", 2600)
 
@@ -445,8 +446,7 @@ class Controller(QObject):
         menu.addAction("Teleport", self.pet.teleport)
         menu.addAction("Hide (clap twice to bring me back)", self.hide_cat)
         menu.addSeparator()
-        menu.addAction("Turn the notch off" if self.notch.enabled() else "Turn the notch on",
-                       self.toggle_notch)
+        menu.addAction(self.notch.menu_label(), self.toggle_notch)
         menu.addSeparator()
         menu.addAction("Shut down", self.shutdown)
         menu.exec(pos)

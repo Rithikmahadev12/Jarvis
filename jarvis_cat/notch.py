@@ -250,7 +250,10 @@ class NotchWindow:
             self._running = False
 
     def _read_stdin(self):  # pragma: no cover - needs the child process
-        for line in sys.stdin:
+        stream = sys.stdin
+        if stream is None:                # windowed exe with no pipe attached
+            return
+        for line in stream:
             word = line.strip().lower()
             if word:
                 self._jobs.put(word)

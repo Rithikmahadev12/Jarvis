@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 
 from . import notch
 
@@ -24,6 +25,7 @@ class NotchHost:
     def __init__(self, root_dir: str | None = None) -> None:
         self.root_dir = root_dir or os.environ.get("JARVIS_ROOT") or os.getcwd()
         self.proc: subprocess.Popen | None = None
+        self._shown_until = 0.0      # monotonic deadline; the island is not asked
 
     @property
     def supported(self) -> bool:
@@ -76,17 +78,49 @@ class NotchHost:
     def enabled(self) -> bool:
         return notch.is_enabled(self.root_dir)
 
+    def _mark_shown(self, opens: bool) -> None:
+        """The island slides in, then hides itself after autohide_ms of no pointer."""
+        cfg = notch.load_config(self.root_dir)["notch"]
+        if not cfg.get("autohide", True):
+            self._shown_until = float("inf")
+            return
+        delay = int(cfg.get("peek_ms", 1800)) if opens else 0
+        hold = int(cfg.get("autohide_ms", 6000))
+        self._shown_until = time.monotonic() + (delay + hold) / 1000.0 + 0.4
+
+    def visible(self) -> bool:
+        """True while the island should be on screen: shown, and not yet self-hidden."""
+        return self._alive() and time.monotonic() < self._shown_until
+
+    def menu_label(self) -> str:
+        """The one switch in the tray and the cat's menu: what pressing it will do."""
+        if not self.enabled():
+            return "Turn the notch on"
+        return "Hide the notch" if self.visible() else "Show the notch"
+
+    def menu_action(self) -> bool:
+        """Do what the label says. Returns whether the notch is armed afterwards."""
+        if not self.enabled():
+            return self.set_enabled(True)       # arms it and drops the island
+        if self.visible():
+            return self.set_enabled(False)      # off the screen and off until asked again
+        self.wake()
+        return self.enabled()
+
     def wake(self) -> None:
         if not self.enabled():
             return
         if self._spawn():
             self.send("show")
+            self._mark_shown(opens=True)
 
     def open(self) -> None:
         if self.enabled() and self._spawn():
             self.send("open")
+            self._mark_shown(opens=False)
 
     def dismiss(self) -> None:
+        self._shown_until = 0.0
         self.send("hide")
 
     def set_enabled(self, on: bool) -> bool:

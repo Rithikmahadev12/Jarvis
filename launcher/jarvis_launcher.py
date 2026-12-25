@@ -224,7 +224,30 @@ def only_one(wait: bool) -> bool:
     return False
 
 
+def notch_child() -> int:
+    """Jarvis.exe --notch-child: run only the island, as a second process.
+
+    NotchHost spawns this, so it must skip the singleton mutex (the parent holds
+    it) and must not reopen jarvis.log, which the parent already has open.
+    """
+    HOME.mkdir(parents=True, exist_ok=True)
+    load_env()
+    if not (CODE / "jarvis_cat").exists():
+        seed()
+    sys.path.insert(0, str(CODE))
+    if sys.stdout is None:                          # no console and no pipe: stay quiet
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    try:
+        from jarvis_cat.notch import main as run_island
+        return run_island()
+    except Exception:
+        traceback.print_exc()
+        return 1
+
+
 def main() -> int:
+    if "--notch-child" in sys.argv:
+        return notch_child()
     if not only_one("--restarted" in sys.argv):
         return 0
     HOME.mkdir(parents=True, exist_ok=True)

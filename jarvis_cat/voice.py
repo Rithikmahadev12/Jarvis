@@ -525,9 +525,14 @@ class MicListener:
     def __init__(self, *args, **kwargs):
         from .clap import ClapListener
         self._inner = ClapListener(*args, **kwargs)
+        self._inner_audio = self._inner._audio     # the real handler, before it is wrapped
         self.tap = None
 
     def start(self) -> bool:
+        # ClapListener.start hands the stream self._audio, so the wrapper has to be
+        # that attribute by then: otherwise tap is never called and the session and
+        # the wake word never hear anything.
+        self._inner._audio = self._audio
         return self._inner.start()
 
     def stop(self) -> None:
@@ -545,7 +550,7 @@ class MicListener:
                 self.tap(indata[:, 0].copy(), time.monotonic())
             except Exception:
                 pass
-        self._inner._audio(indata, frames, time_info, status)
+        self._inner_audio(indata, frames, time_info, status)
 
 
 # --------------------------------------------------------------------------- legacy VAD
