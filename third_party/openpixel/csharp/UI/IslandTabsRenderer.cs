@@ -639,7 +639,8 @@ namespace OpenPixel.UI
                     PanelId.Controls => "Controls — Volume, brightness, mixer & Easy Snap",
                     PanelId.Launcher => "Quick launcher — 6 customizable app slots",
                     PanelId.Calls => "Microphone & calls — Mute toggle & live monitor",
-                    PanelId.PhoneDeck => "Phone Deck — Connect your Android companion",
+                    PanelId.Reminders => "Reminders — what your Jarvis account has coming up",
+                    PanelId.Workflows => "Workflows — run a GitHub workflow, owner account only",
                     PanelId.Terminal => "Terminal — Quick command runner",
                     PanelId.GitHub => "GitHub — Repo notifications & pull requests",
                     PanelId.AiChat => "AI Chat — Ask questions without leaving your app",
@@ -2605,7 +2606,7 @@ namespace OpenPixel.UI
 
                 case PanelId.Shelf:
                 {
-                    // Header: "Shelf · N files", "Copy", white pill "Send to phone", and "Clear"
+                    // Header: "Shelf · N files", "Copy", white pill "Send to phone" (copies the link), and "Clear"
                     float ts = Math.Clamp(s.TextScale * Math.Max(1.0f, r.TextScaleMultiplier), 1.0f, 1.85f);
                     var clrBtn = new RectangleF(bodyLeft + bodyW - 26.0f, bodyTop - 2.0f, 26.0f, 26.0f);
                     float phoneTextW = Math.Clamp(86.0f * ts, 88.0f, 136.0f);
@@ -2651,7 +2652,7 @@ namespace OpenPixel.UI
                     {
                         state.SendToPhoneUrl = $"http://{state.LocalPrivateIp}:{s.PcDeckPort}/shelf";
                         state.SendToPhoneQrActive = true;
-                        PhoneTransferQrWindow.ShowFor(state);
+                        try { System.Windows.Forms.Clipboard.SetText(state.SendToPhoneUrl); } catch { }
                     });
 
                     if (state.ShelfFiles.Count > 0)
@@ -3803,177 +3804,6 @@ namespace OpenPixel.UI
                     break;
                 }
 
-                case PanelId.PhoneDeck:
-                {
-                    // Dedicated Phone Deck tab directly inside the notch (Off vs. Turned-On active state)
-                    if (!s.PcDeckEnabled)
-                    {
-                        // OFF STATE: Clean hero prompt with "Turn on" and "Get the app"
-                        r.DrawLucideIcon("smartphone", bodyLeft + 22.0f, bodyTop + 26.0f, 28.0f, theme.TextPrimary, 1.7f);
-                        r.DrawTextStr("Your phone, as a deck for this PC",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 6.0f, bodyW - 52.0f, 24.0f), 15.0f, true, theme.TextPrimary);
-                        r.DrawTextStr("A trackpad, music, apps, and modes for games and slides.",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 32.0f, bodyW - 52.0f, 20.0f), 12.0f, false, theme.TextMuted);
-                        r.DrawTextStr("Off until you turn it on. Allow each phone directly here.",
-                            new RectangleF(bodyLeft + 52.0f, bodyTop + 54.0f, bodyW - 52.0f, 20.0f), 11.6f, false, theme.TextFaint);
-
-                        float btnY = bodyTop + 98.0f;
-                        var turnOnBtn = new RectangleF(bodyLeft + 52.0f, btnY, 116.0f, 34.0f);
-                        float onHov = EaseHover(state, "deck-on", r.IsHovered(turnOnBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(turnOnBtn, 17.0f, Color.FromArgb(255, (int)(240 + 15 * onHov), (int)(240 + 15 * onHov), (int)(244 + 11 * onHov)));
-                        r.DrawTextStr("\u23FB  " + Localization.T("Turn on"), turnOnBtn, 12.2f, true, Color.FromArgb(255, 14, 14, 16), hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-toggle", turnOnBtn, () =>
-                        {
-                            if (LocalNetworkServers.DetectPrivateNetworkAndLocalIp(state))
-                            {
-                                s.PcDeckEnabled = true;
-                                LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-                                LocalNetworkServers.ApplyDeckEnabled(state);
-                                ConfigManager.SaveAtomic(state);
-                            }
-                        });
-
-                        var getAppBtn = new RectangleF(turnOnBtn.Right + 12.0f, btnY, 134.0f, 34.0f);
-                        float appHov = EaseHover(state, "deck-app", r.IsHovered(getAppBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(getAppBtn, 17.0f, Color.FromArgb((int)(28 + 20 * appHov), 255, 255, 255));
-                        r.DrawLucideIcon("smartphone", getAppBtn.X + 18.0f, getAppBtn.Y + 17.0f, 14.0f, theme.TextPrimary);
-                        r.DrawTextStr("Get the app", new RectangleF(getAppBtn.X + 30.0f, getAppBtn.Y, getAppBtn.Width - 36.0f, getAppBtn.Height), 12.2f, true, theme.TextPrimary);
-                        r.AddHitRegion("deck-getapp", getAppBtn, () =>
-                        {
-                            PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc, startOnAppDownload: true);
-                        });
-                    }
-                    else
-                    {
-                        // TURNED-ON STATE: Active Phone Deck dashboard right inside the notch
-                        long nowTickMs = ConfigManager.GetTickMs();
-                        var liveDevices = new List<PairedDeckDevice>();
-                        if (state.PairedDeckDevices != null)
-                        {
-                            foreach (var dev in state.PairedDeckDevices)
-                            {
-                                if (dev != null && LocalNetworkServers.IsPhoneLive(state, dev))
-                                    liveDevices.Add(dev);
-                            }
-                        }
-                        int liveCount = liveDevices.Count;
-                        bool hasLive = liveCount > 0;
-
-                        // Header bar: green "Live" ONLY when a phone is actively connected; otherwise muted "Ready"
-                        r.FillCircle(bodyLeft + 8.0f, bodyTop + 12.0f, 4.5f,
-                            hasLive ? Color.FromArgb(255, 48, 209, 88) : Color.FromArgb(255, 255, 190, 40));
-                        r.DrawTextStr(hasLive ? "Phone Deck \u00B7 Live" : "Phone Deck \u00B7 Waiting",
-                            new RectangleF(bodyLeft + 18.0f, bodyTop, 162.0f, 24.0f), 14.0f, true, theme.TextPrimary);
-                        r.DrawTextStr($"{state.LocalPrivateIp}:{s.PcDeckTlsPort}",
-                            new RectangleF(bodyLeft + 182.0f, bodyTop + 2.0f, 124.0f, 20.0f), 11.0f, false, theme.TextMuted, mono: true);
-
-                        var turnOffBtn = new RectangleF(bodyLeft + bodyW - 88.0f, bodyTop - 1.0f, 88.0f, 26.0f);
-                        float offHov = EaseHover(state, "deck-off", r.IsHovered(turnOffBtn, state.PointerDipX, state.PointerDipY));
-                        r.FillRoundedRect(turnOffBtn, 13.0f, Color.FromArgb((int)(28 + 20 * offHov), 255, 69, 58));
-                        r.DrawTextStr("Turn off", turnOffBtn, 11.2f, true, Color.FromArgb(255, 255, 110, 100), hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-toggle", turnOffBtn, () =>
-                        {
-                            s.PcDeckEnabled = false;
-                            LocalNetworkServers.ApplyDeckEnabled(state);
-                            ConfigManager.SaveAtomic(state);
-                        });
-
-                        // Left card: Pairing Code + Link Phone QR quick launch
-                        float cardY = bodyTop + 34.0f;
-                        float cardH = 88.0f;
-                        var pairCard = new RectangleF(bodyLeft, cardY, 196.0f, cardH);
-                        r.FillRoundedRect(pairCard, 14.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr("PAIRING CODE", new RectangleF(pairCard.X + 12.0f, pairCard.Y + 8.0f, 110.0f, 15.0f), 9.8f, true, theme.TextFaint, mono: true);
-                        string code = string.IsNullOrWhiteSpace(state.ActivePairingCode) ? "------" : state.ActivePairingCode;
-                        r.DrawTextStr(code, new RectangleF(pairCard.X + 12.0f, pairCard.Y + 25.0f, 114.0f, 28.0f), 18.0f, true, theme.Accent, mono: true);
-
-                        var qrBtn = new RectangleF(pairCard.X + 12.0f, pairCard.Bottom - 28.0f, 84.0f, 22.0f);
-                        r.FillRoundedRect(qrBtn, 11.0f, Color.FromArgb(46, theme.Accent.R, theme.Accent.G, theme.Accent.B));
-                        r.DrawTextStr("Link", qrBtn, 10.6f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-qr", qrBtn, () =>
-                        {
-                            if (string.IsNullOrWhiteSpace(state.ActivePairingCode) || ConfigManager.GetTickMs() > state.PairingCodeExpireMs)
-                                LocalNetworkServers.GenerateTwoMinutePairingCode(state);
-                            PhoneTransferQrWindow.ShowFor(state, mode: PhoneQrMode.PairPc);
-                        });
-
-                        var newCodeBtn = new RectangleF(qrBtn.Right + 8.0f, pairCard.Bottom - 28.0f, 80.0f, 22.0f);
-                        r.FillRoundedRect(newCodeBtn, 11.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr("Refresh", newCodeBtn, 10.6f, false, theme.TextMuted, hAlign: StringAlignment.Center);
-                        r.AddHitRegion("deck-newcode", newCodeBtn, () => LocalNetworkServers.GenerateTwoMinutePairingCode(state));
-
-                        // Right card: Strictly CONNECTED phones right now (never stale offline phones)
-                        var phonesCard = new RectangleF(pairCard.Right + 10.0f, cardY, bodyW - pairCard.Width - 10.0f, cardH);
-                        r.FillRoundedRect(phonesCard, 14.0f, Color.FromArgb(22, 255, 255, 255));
-                        r.DrawTextStr(hasLive ? $"CONNECTED ({liveCount})" : "CONNECTED PHONES",
-                            new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 8.0f, phonesCard.Width - 24.0f, 15.0f), 9.8f, true, theme.TextFaint, mono: true);
-                        if (!hasLive)
-                        {
-                            r.DrawTextStr("No phone connected", new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 30.0f, phonesCard.Width - 24.0f, 20.0f), 12.2f, true, theme.TextPrimary);
-                            r.DrawTextStr("Open OpenPixel Deck on your phone or click Show QR to link.", new RectangleF(phonesCard.X + 12.0f, phonesCard.Y + 50.0f, phonesCard.Width - 24.0f, 30.0f), 10.4f, false, theme.TextMuted, noWrap: false);
-                        }
-                        else
-                        {
-                            int showP = Math.Min(2, liveCount);
-                            for (int pi = 0; pi < showP; ++pi)
-                            {
-                                var dev = liveDevices[pi];
-                                float py = phonesCard.Y + 28.0f + pi * 28.0f;
-                                r.FillCircle(phonesCard.X + 18.0f, py + 11.0f, 3.5f, Color.FromArgb(255, 48, 209, 88));
-                                string devLabel = string.IsNullOrWhiteSpace(dev.DeviceName) ? dev.Model : dev.DeviceName;
-                                r.DrawTextStr(string.IsNullOrWhiteSpace(devLabel) ? "Android Phone" : devLabel,
-                                    new RectangleF(phonesCard.X + 28.0f, py, phonesCard.Width - 88.0f, 22.0f), 11.8f, true, theme.TextPrimary);
-                                r.DrawTextStr(dev.IpAddress ?? "LAN", new RectangleF(phonesCard.Right - 64.0f, py, 52.0f, 22.0f), 10.2f, false, theme.TextMuted, mono: true, hAlign: StringAlignment.Far);
-                            }
-                        }
-
-                        // Bottom Deck Modes strip (Music, Trackpad, Apps, Volume, PC)
-                        string[] deckModes = { "Music", "Trackpad", "Apps", "Volume", "PC" };
-                        float modeY = cardY + cardH + 10.0f;
-                        float modeGap = 6.0f;
-                        float modeW = (bodyW - modeGap * (deckModes.Length - 1)) / deckModes.Length;
-                        for (int m = 0; m < deckModes.Length; ++m)
-                        {
-                            var mRect = new RectangleF(bodyLeft + m * (modeW + modeGap), modeY, modeW, 28.0f);
-                            int capturedM = m;
-                            float mHov = EaseHover(state, $"deck-mode-{m}", r.IsHovered(mRect, state.PointerDipX, state.PointerDipY));
-                            bool mAct = m == 0;
-                            r.FillRoundedRect(mRect, 14.0f, mAct
-                                ? Color.FromArgb((int)(42 + 22 * mHov), theme.Accent.R, theme.Accent.G, theme.Accent.B)
-                                : Color.FromArgb((int)(18 + 20 * mHov), 255, 255, 255));
-                            r.DrawTextStr(deckModes[m], mRect, 11.2f, mAct, mAct || mHov > 0.25f ? theme.TextPrimary : theme.TextMuted, hAlign: StringAlignment.Center);
-                            r.AddHitRegion($"deck-mode-{m}", mRect, () =>
-                            {
-                                switch (capturedM)
-                                {
-                                    case 0: state.ActivePanel = PanelId.Music; break;
-                                    case 1:
-                                    {
-                                        // Open the local web deck (trackpad/remote) in browser
-                                        string ip = string.IsNullOrWhiteSpace(state.LocalPrivateIp) ? "127.0.0.1" : state.LocalPrivateIp;
-                                        string url = $"http://{ip}:{s.PcDeckPort}/";
-                                        _ = System.Threading.Tasks.Task.Run(() =>
-                                        {
-                                            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
-                                        });
-                                        break;
-                                    }
-                                    case 2: state.ActivePanel = PanelId.Launcher; break;
-                                    case 3: state.ActivePanel = PanelId.Controls; break;
-                                    case 4:
-                                    {
-                                        // Open PC power/system controls panel inside the notch
-                                        state.ActivePanel = PanelId.Controls;
-                                        break;
-                                    }
-                                }
-                                WindowsSystemHooks.RequestUiWake();
-                            });
-                        }
-                    }
-                    break;
-                }
-
                 case PanelId.Calls:
                 {
                     // Live volume-reactive Calls panel with elapsed timer + active mic app underneath
@@ -4038,6 +3868,84 @@ namespace OpenPixel.UI
                     r.AddHitRegion("calls-cam", camBtn, () => { try { Process.Start(new ProcessStartInfo("microsoft.windows.camera:") { UseShellExecute = true }); } catch { } });
                     break;
                 }
+                case PanelId.Reminders:
+                {
+                    r.DrawTextStr("Reminders", new RectangleF(bodyLeft + 18.0f, bodyTop, bodyW - 36.0f, 20.0f), 12.6f, true, theme.TextPrimary);
+                    string who = string.IsNullOrWhiteSpace(state.JarvisAccount) ? "no account linked" : state.JarvisAccount;
+                    r.DrawTextStr(who, new RectangleF(bodyLeft + 18.0f, bodyTop + 20.0f, bodyW - 130.0f, 16.0f), 10.4f, false, theme.TextMuted);
+                    var linkBtn = new RectangleF(bodyLeft + bodyW - 108.0f, bodyTop + 18.0f, 90.0f, 22.0f);
+                    r.FillRoundedRect(linkBtn, 11.0f, Color.FromArgb(40, 255, 255, 255));
+                    r.DrawTextStr(string.IsNullOrWhiteSpace(state.JarvisAccount) ? "Link account" : "Change", linkBtn, 10.4f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("rem-link", linkBtn, () => JarvisTools.AskAccount(state));
+
+                    if (Environment.TickCount64 - state.JarvisRemindersAt > 60000) JarvisTools.RefreshReminders(state);
+                    if (!string.IsNullOrEmpty(state.JarvisToolsWhy))
+                    {
+                        r.DrawTextStr(state.JarvisToolsWhy, new RectangleF(bodyLeft + 18.0f, bodyTop + 48.0f, bodyW - 36.0f, 34.0f), 10.4f, false, theme.TextMuted);
+                    }
+                    else if (state.JarvisReminders.Count == 0)
+                    {
+                        r.DrawTextStr("Nothing due. Ask me to remind you and it shows up here.", new RectangleF(bodyLeft + 18.0f, bodyTop + 48.0f, bodyW - 36.0f, 34.0f), 10.4f, false, theme.TextMuted);
+                    }
+                    else
+                    {
+                        float rowY = bodyTop + 44.0f;
+                        int shown = 0;
+                        foreach (var it in state.JarvisReminders)
+                        {
+                            if (shown++ >= 4) break;
+                            var row = new RectangleF(bodyLeft + 14.0f, rowY, bodyW - 28.0f, 30.0f);
+                            r.FillRoundedRect(row, 10.0f, Color.FromArgb(26, 255, 255, 255));
+                            r.DrawLucideIcon(it.Type == "timer" ? "timer" : "bell", row.X + 15.0f, row.Y + 15.0f, 14.0f, theme.TextPrimary, 1.6f);
+                            r.DrawTextStr(it.Label ?? "", new RectangleF(row.X + 30.0f, row.Y + 4.0f, row.Width - 90.0f, 16.0f), 10.6f, true, theme.TextPrimary);
+                            r.DrawTextStr(it.When ?? "", new RectangleF(row.Right - 76.0f, row.Y + 6.0f, 64.0f, 16.0f), 10.2f, false, theme.TextMuted, hAlign: StringAlignment.Far);
+                            rowY += 34.0f;
+                        }
+                    }
+                    break;
+                }
+
+                case PanelId.Workflows:
+                {
+                    r.DrawTextStr("Workflows", new RectangleF(bodyLeft + 18.0f, bodyTop, bodyW - 36.0f, 20.0f), 12.6f, true, theme.TextPrimary);
+                    string owner = state.JarvisOwner ? (string.IsNullOrEmpty(state.JarvisAccount) ? "owner" : state.JarvisAccount) : "not the owner account";
+                    r.DrawTextStr(owner, new RectangleF(bodyLeft + 18.0f, bodyTop + 20.0f, bodyW - 150.0f, 16.0f), 10.4f, false, theme.TextMuted);
+                    var whoBtn = new RectangleF(bodyLeft + bodyW - 122.0f, bodyTop + 18.0f, 104.0f, 22.0f);
+                    r.FillRoundedRect(whoBtn, 11.0f, Color.FromArgb(40, 255, 255, 255));
+                    r.DrawTextStr("Account", whoBtn, 10.4f, true, theme.TextPrimary, hAlign: StringAlignment.Center);
+                    r.AddHitRegion("wf-account", whoBtn, () => JarvisTools.AskAccount(state));
+
+                    if (Environment.TickCount64 - state.JarvisWorkflowsAt > 60000) JarvisTools.RefreshWorkflows(state);
+                    if (!string.IsNullOrEmpty(state.JarvisToolsWhy))
+                    {
+                        r.DrawTextStr(state.JarvisToolsWhy, new RectangleF(bodyLeft + 18.0f, bodyTop + 48.0f, bodyW - 36.0f, 34.0f), 10.4f, false, theme.TextMuted);
+                    }
+                    else
+                    {
+                        float rowY = bodyTop + 44.0f;
+                        int shown = 0;
+                        foreach (var wf in state.JarvisWorkflows)
+                        {
+                            if (shown++ >= 4) break;
+                            var row = new RectangleF(bodyLeft + 14.0f, rowY, bodyW - 28.0f, 30.0f);
+                            r.FillRoundedRect(row, 10.0f, Color.FromArgb(26, 255, 255, 255));
+                            r.DrawLucideIcon("github", row.X + 15.0f, row.Y + 15.0f, 14.0f, theme.TextPrimary, 1.6f);
+                            r.DrawTextStr(wf.Name ?? "", new RectangleF(row.X + 30.0f, row.Y + 6.0f, row.Width - 110.0f, 16.0f), 10.6f, true, theme.TextPrimary);
+                            var runBtn = new RectangleF(row.Right - 66.0f, row.Y + 5.0f, 56.0f, 20.0f);
+                            r.FillRoundedRect(runBtn, 10.0f, Color.FromArgb(255, 242, 242, 245));
+                            r.DrawTextStr("Run", runBtn, 10.2f, true, Color.FromArgb(255, 16, 16, 18), hAlign: StringAlignment.Center);
+                            string file = wf.File ?? "";
+                            r.AddHitRegion("wf-run-" + file, runBtn, () => { if (state.JarvisOwner) JarvisTools.RunWorkflow(state, file); });
+                            rowY += 34.0f;
+                        }
+                        if (!string.IsNullOrEmpty(state.JarvisWorkflowResult))
+                        {
+                            r.DrawTextStr(state.JarvisWorkflowResult, new RectangleF(bodyLeft + 18.0f, rowY, bodyW - 36.0f, 16.0f), 10.0f, false, theme.TextMuted);
+                        }
+                    }
+                    break;
+                }
+
                 case PanelId.Terminal:
                     RenderTerminalPanel(r, state, bodyLeft, bodyTop, bodyW, theme, timeSec);
                     break;

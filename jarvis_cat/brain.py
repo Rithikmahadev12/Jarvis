@@ -20,6 +20,11 @@ import requests
 from . import config
 
 
+# one 20 ms silent frame, enough for /api/transcribe to answer with a real status
+_SILENT_WAV = (b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
+               b"\x80>\x00\x00\x00}\x00\x00\x02\x00\x10\x00data\x00\x00\x00" + b"\x00" * 32)
+
+
 class ServerManager:
     """Make sure a Jarvis server is up. Only kills what it started itself."""
 
@@ -56,11 +61,12 @@ class ServerManager:
         if not self.cfg.get("spawn_server", True):
             return False, "Jarvis server is not running"
         node = shutil.which("node")
-        root = config.repo_root()
         if not node:
-            return False, "Node.js not found on PATH"
-        if not (root / "server.js").exists():
-            return False, f"server.js not found in {root}"
+            return False, "Node.js isn't on PATH, so the server can't be started"
+        root = config.repo_root(self.cfg)
+        problem = config.server_problem(self.cfg)
+        if root is None or problem:
+            return False, problem
 
         port = self.cfg["server_url"].rsplit(":", 1)[-1].split("/")[0]
         env = dict(os.environ, PORT=port if port.isdigit() else "3000")
@@ -86,6 +92,42 @@ class ServerManager:
 
     def alive(self) -> bool:
         return bool(self.proc and self.proc.poll() is None)
+
+    # The routes /api/chat and /api/transcribe are declared inline in server.js, not in
+    # routes/, so nothing ever checked they existed. A server on an old branch answers
+    # /health and 404s the chat, which used to look exactly like a healthy brain.
+    def preflight(self, timeout: float = 20.0) -> tuple:
+        """(chat_ok, stt_ok, why). Real requests, so a missing route names itself."""
+        base = self.cfg["server_url"].rstrip("/")
+        chat_ok, stt_ok, why = False, False, ""
+        try:
+            r = requests.post(base + "/api/chat", timeout=timeout, json={
+                "message": "ping from the exe, answer in one word",
+                "sessionId": "preflight", "userName": self.cfg.get("user") or "sir",
+                "source": "cat"})
+            if r.status_code == 404:
+                why = "the server answered but has no /api/chat (old or wrong branch)"
+            elif r.status_code >= 400:
+                why = f"/api/chat said {r.status_code}"
+            else:
+                body = r.json() if r.content else {}
+                if isinstance(body, dict) and str(body.get("reply") or "").strip():
+                    chat_ok = True
+                else:
+                    why = "/api/chat answered without a reply field"
+        except (requests.RequestException, ValueError) as exc:
+            why = f"/api/chat unreachable ({type(exc).__name__})"
+        try:
+            r = requests.post(base + "/api/transcribe", timeout=timeout,
+                              json={"audio": base64.b64encode(_SILENT_WAV).decode("ascii"),
+                                    "mimeType": "audio/wav"})
+            stt_ok = r.status_code < 400 and isinstance(r.json(), dict) and "text" in r.json()
+            if not stt_ok and chat_ok:
+                why = f"/api/transcribe said {r.status_code} (voice won't work, typing will)"
+        except (requests.RequestException, ValueError):
+            if chat_ok:
+                why = "/api/transcribe unreachable (voice won't work, typing will)"
+        return chat_ok, stt_ok, why
 
     def tail_log(self, lines: int = 12) -> str:
         try:
@@ -234,6 +276,16 @@ class JarvisClient:
         r = self.http.post(self.base + "/api/transcribe", json=body, timeout=60)
         r.raise_for_status()
         return str(r.json().get("text") or "").strip()
+
+    def reminders(self, user: str, tz: str = "") -> list:
+        """What the account has coming up. Same /api/reminders the web client reads."""
+        base = self.cfg["server_url"].rstrip("/")
+        r = requests.get(base + "/api/reminders", timeout=20,
+                         params={"user": user or "", "tz": tz or ""})
+        r.raise_for_status()
+        body = r.json() if r.content else {}
+        items = body.get("items") if isinstance(body, dict) else None
+        return items if isinstance(items, list) else []
 
     def nudge(self) -> Optional[str]:
         if not self.cfg["user"]:

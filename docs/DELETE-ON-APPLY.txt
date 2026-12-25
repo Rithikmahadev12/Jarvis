@@ -1,0 +1,2 @@
+DELETE this file when applying:
+third_party/openpixel/csharp/UI/PhoneTransferQrWindow.cs

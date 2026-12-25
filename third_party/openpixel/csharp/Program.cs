@@ -206,7 +206,7 @@ namespace OpenPixel
         {
             MainThreadId = WindowsSystemHooks.CurrentOsThreadId();
             _forceOnboarding = forceOnboarding;
-            Text = $"OpenPixel {AutoUpdater.CurrentVersion}";
+            Text = $"JarvisPixel {AutoUpdater.CurrentVersion}";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -645,7 +645,7 @@ namespace OpenPixel
             _trayIcon = new NotifyIcon
             {
                 Icon = BrandLogo.TrayIcon() ?? SystemIcons.Application,
-                Text = $"OpenPixel {AutoUpdater.CurrentVersion} (Liquid Glass)",
+                Text = $"JarvisPixel {AutoUpdater.CurrentVersion} (Liquid Glass)",
                 ContextMenuStrip = trayMenu,
                 Visible = true
             };

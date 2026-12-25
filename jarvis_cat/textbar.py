@@ -369,6 +369,7 @@ class TextBarHost:
         self.on_reply = on_reply
         self.proc: subprocess.Popen | None = None
         self._shown = False
+        self.last_error = ""          # why _spawn gave up, so a caller can say it
 
     @property
     def supported(self) -> bool:
@@ -393,7 +394,8 @@ class TextBarHost:
                 text=True, bufsize=1, env=env,
                 creationflags=CREATE_NO_WINDOW if self.supported else 0)
         except OSError as exc:
-            print(f"  textbar : could not start ({type(exc).__name__}: {exc})")
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            print(f"  textbar : could not start ({self.last_error})")
             self.proc = None
             return False
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
@@ -427,6 +429,9 @@ class TextBarHost:
             self.proc = None
 
     def open(self) -> bool:
+        if not self.supported:
+            self.last_error = "the separate bar only exists on Windows"
+            return False
         if not self._spawn():
             return False
         self.send("show")

@@ -101,7 +101,25 @@ namespace OpenPixel.Core
         Discord = 15,
         Files = 16,
         Wallpapers = 17,
-        Memory = 18
+        Memory = 18,
+        Reminders = 19,
+        Workflows = 20
+    }
+
+    public sealed class ReminderRow
+    {
+        public string Id { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string Type { get; set; } = "";
+        public string When { get; set; } = "";
+    }
+
+    public sealed class WorkflowRow
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string File { get; set; } = "";
+        public string State { get; set; } = "";
     }
 
     public enum ClipboardCategory
@@ -427,6 +445,8 @@ namespace OpenPixel.Core
             PanelId.Launcher => DipMetrics.HLauncher,
             PanelId.Calls => DipMetrics.HCalls,
             PanelId.PhoneDeck => 218.0f,
+            PanelId.Reminders => 260.0f,
+            PanelId.Workflows => 300.0f,
             PanelId.Terminal => DipMetrics.HTerminal,
             PanelId.GitHub => DipMetrics.HGitHub,
             PanelId.AiChat => DipMetrics.HAiChat,

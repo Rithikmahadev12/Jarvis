@@ -48,7 +48,7 @@ LAUNCH_GRACE = 8.0       # how long a started exe gets to open its port
 REACH_TTL = 1.0          # reachable() is cached this long, so visible() can call it
 BUILD_GRACE = 240.0      # a first compile from source is slow; a cached one is not
 
-SEARCH_NAMES = ("OpenPixel.exe", "openpixel.exe")
+SEARCH_NAMES = ("JarvisPixel.exe", "OpenPixel.exe", "openpixel.exe")
 
 
 def _data_dir() -> Path:
@@ -80,13 +80,13 @@ class Bridge:
             out.append(Path(env))
         if getattr(sys, "frozen", False):
             # build.py puts the published folder next to the exe as openpixel/.
-            out.append(Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "openpixel" / "OpenPixel.exe")
+            out.append(Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "openpixel" / "JarvisPixel.exe")
         if self.root_dir:
             out += [Path(self.root_dir) / "openpixel" / name for name in SEARCH_NAMES]
-            out.append(Path(self.root_dir) / "openpixel-out" / "OpenPixel.exe")
+            out.append(Path(self.root_dir) / "openpixel-out" / "JarvisPixel.exe")
         data = _data_dir() / "openpixel"
         out += [data / name for name in SEARCH_NAMES]
-        out.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "OpenPixel" / "OpenPixel.exe")
+        out.append(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "JarvisPixel" / "JarvisPixel.exe")
         return [p for p in out if str(p)]
 
     def find_exe(self) -> str:
@@ -230,7 +230,7 @@ class Bridge:
             return True
         exe = self.find_exe() or self.ensure_built()
         if not exe:
-            self.last_error = self.last_error or "OpenPixel.exe not found"
+            self.last_error = self.last_error or "JarvisPixel.exe not found (build it with tools/openpixel/build.ps1)"
             return False
         try:
             flags = CREATE_NO_WINDOW if sys.platform.startswith("win") else 0

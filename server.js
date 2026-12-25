@@ -395,6 +395,8 @@ app.use("/sites", express.static(SiteBuilder.SITES_DIR));
 // Site enquiry form. The preview pages post here; every submission is stored
 // before any mail leaves, so a dead business address never loses the message.
 app.use("/api/form", require("./routes/form"));
+// The island's own tools: workflow list and dispatch, owner-gated.
+app.use("/api", require("./routes/notch"));
 app.use("/api/face", require("./routes/face"));
 
 // Google sign-in, started from WhatsApp: the link goes to his phone and the

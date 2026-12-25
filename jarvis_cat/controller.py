@@ -104,6 +104,7 @@ class Controller(QObject):
         self.last_step = 0.0
         self.shutting_down = False
         self.voice_turn = False
+        self._stt_error = ""
         self.pending_idea = ""            # the pitch waiting for yes / another / no
         self.pending_at = 0.0
         self.passed_ideas: list[str] = []
@@ -358,6 +359,15 @@ class Controller(QObject):
 
     def _boot_server(self) -> None:
         ok, msg = self.server.ensure_running()
+        if ok:
+            # /health answering only proves something is listening. The two routes that
+            # matter were never checked, so a server without them looked healthy.
+            print("  brain   : checking /api/chat and /api/transcribe")
+            chat_ok, stt_ok, why = self.server.preflight()
+            if not chat_ok:
+                ok, msg = False, (why or "the server can't answer /api/chat")
+            elif not stt_ok:
+                msg = f"{msg}, but {why}"
         if not ok and msg == "still starting" and self.server.alive():
             print("  brain   : still starting, keep waiting (the server is big)...")
             end = time.time() + 300
@@ -500,8 +510,13 @@ class Controller(QObject):
 
     def _textbar_submit(self, text: str) -> None:
         text = (text or "").strip()
-        if text:
-            self.submit(text, spoken=False)
+        if not text:
+            return
+        if not self.brain_ok:
+            # The separate bar window can't show a brain problem, so put the answer bar up too.
+            self.open_bar()
+            self.say(f"Jarvis server is offline. {self.brain_msg}", 6000)
+        self.submit(text, spoken=False)
 
     def open_bar(self) -> None:
         if not self.pet.isVisible():
@@ -530,6 +545,13 @@ class Controller(QObject):
             self.speak("Here's the cat." if look else "Cat hidden.")
             return
         if voice.is_start_phrase(text):
+            # Without a brain a listening turn ends in an empty transcript, and the reason
+            # never gets said. Say it here instead of opening the mic.
+            if not self.brain_ok:
+                self.bar.hide()
+                self.say(f"Jarvis server is offline. {self.brain_msg}", 6000)
+                self.turn_over()
+                return
             self.bar.hide()
             self.start_conversation()
             return
@@ -976,14 +998,23 @@ class Controller(QObject):
         threading.Thread(target=self._stt_worker, args=(wav,), daemon=True).start()
 
     def _stt_worker(self, wav: bytes) -> None:
+        self._stt_error = ""
         try:
-            self.bridge.transcript.emit(self.client.transcribe(wav))
-        except Exception:
-            self.bridge.transcript.emit("")
+            text = self.client.transcribe(wav)
+        except Exception as exc:
+            # keep the reason: an empty string alone is indistinguishable from silence
+            self._stt_error = f"{type(exc).__name__}: {exc}"
+            if not self.brain_ok:
+                self._stt_error = f"Jarvis server is offline. {self.brain_msg}"
+            text = ""
+        self.bridge.transcript.emit(text)
 
     def on_transcript(self, text: str) -> None:
         if not text:
-            self.say("didn't catch that", 2500)
+            why = (getattr(self, "_stt_error", "") or "").strip()
+            self.say(why if why else "didn't catch that", 6000 if why else 2500)
+            if why:
+                self.speak(why)
             self.turn_over()
             return
         if self.session.active:
@@ -1159,6 +1190,28 @@ class Controller(QObject):
         if not (self.pet.isVisible() or self.cfg["proactive"]["wake"]) or not self.brain_ok:
             return
         threading.Thread(target=self._nudge_worker, daemon=True).start()
+        threading.Thread(target=self._reminder_tile, daemon=True).start()
+
+    def _reminder_tile(self) -> None:
+        """The account's next reminder, as the island's one live tile."""
+        tile = getattr(self.bridge, "tile", None)      # the Tk notch has no tiles
+        if tile is None:
+            return
+        account = (self.cfg.get("user") or self.cfg.get("owner_user") or "").strip()
+        if not account:
+            return
+        try:
+            items = self.client.reminders(account, self.cfg.get("timezone") or "")
+        except Exception:
+            return
+        if not items:
+            tile("reminder", "Next reminder", "none", "")
+            return
+        first = items[0] or {}
+        when = str(first.get("dueAt") or "")
+        if when.isdigit():
+            when = time.strftime("%H:%M", time.localtime(int(when) / 1000))
+        tile("reminder", str(first.get("label") or "Reminder")[:28], when, "from your account")
 
     def _nudge_worker(self) -> None:
         try:

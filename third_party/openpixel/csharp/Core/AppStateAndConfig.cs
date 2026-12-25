@@ -122,13 +122,13 @@ namespace OpenPixel.Core
         {
             PanelId.Music, PanelId.Web, PanelId.Notifications, PanelId.Chat,
             PanelId.Shelf, PanelId.Clipboard, PanelId.Widgets, PanelId.Controls,
-            PanelId.Launcher, PanelId.PhoneDeck, PanelId.Calls, PanelId.Memory
+            PanelId.Launcher, PanelId.Reminders, PanelId.Workflows, PanelId.Calls, PanelId.Memory
         };
         public static readonly PanelId[] AllConfigurablePanels =
         {
             PanelId.Music, PanelId.Web, PanelId.Notifications, PanelId.Chat,
             PanelId.Shelf, PanelId.Clipboard, PanelId.Widgets, PanelId.Controls,
-            PanelId.Launcher, PanelId.PhoneDeck, PanelId.Calls, PanelId.Memory,
+            PanelId.Launcher, PanelId.Reminders, PanelId.Workflows, PanelId.Calls, PanelId.Memory,
             PanelId.Terminal, PanelId.GitHub, PanelId.AiChat, PanelId.AiUsage,
             PanelId.Discord, PanelId.Wallpapers
         };
@@ -769,6 +769,17 @@ namespace OpenPixel.Core
         public string CurrentWebDrawerTitle = "";
         public bool SendToPhoneQrActive = false;
         public string SendToPhoneUrl = "";
+
+        // Jarvis account link + the two island tools that read live data from the Jarvis server
+        public string JarvisServerUrl = "http://localhost:3000";
+        public string JarvisAccount = "";
+        public string JarvisToolsWhy = "";
+        public bool JarvisOwner = false;
+        public System.Collections.Generic.List<ReminderRow> JarvisReminders = new();
+        public System.Collections.Generic.List<WorkflowRow> JarvisWorkflows = new();
+        public long JarvisRemindersAt = 0;
+        public long JarvisWorkflowsAt = 0;
+        public string JarvisWorkflowResult = "";
 
         // PC Deck Security & Certificate Pinning
         public bool IsNetworkPrivate = true;

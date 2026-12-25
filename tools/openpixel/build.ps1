@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Publishes OpenPixel.exe from the vendored source.
+    Publishes JarvisPixel.exe from the vendored source.
 
 .DESCRIPTION
     third_party/openpixel is a source export; Windows needs a compiled exe. Both
@@ -12,7 +12,7 @@
     Source tree. Defaults to third_party/openpixel in the repo root.
 
 .PARAMETER OutputDir
-    Where OpenPixel.exe lands. Defaults to openpixel-out in the repo root.
+    Where JarvisPixel.exe lands. Defaults to openpixel-out in the repo root.
 
 .PARAMETER FrameworkDependent
     Publish without bundling the runtime. Smaller, needs .NET 10 installed.
@@ -56,7 +56,7 @@ finally {
     Pop-Location
 }
 
-$exe = Join-Path $out "OpenPixel.exe"
-if (-not (Test-Path $exe)) { throw "dotnet publish produced no OpenPixel.exe in $out" }
+$exe = Join-Path $out "JarvisPixel.exe"
+if (-not (Test-Path $exe)) { throw "dotnet publish produced no JarvisPixel.exe in $out" }
 
 Write-Host "built $exe"

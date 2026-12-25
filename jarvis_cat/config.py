@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".jarvis-cat.json"
@@ -16,6 +17,7 @@ PROBE_TIMEOUT = 2.0
 DEFAULTS: dict = {
     "server_url": "http://localhost:3000",
     "spawn_server": True,
+    "jarvis_home": "",       # folder holding server.js. Empty = find it (see repo_root)
     "user": "",            # Jarvis profile key. Empty means owner.username from config.json
     "title": "Sir",
     "session_id": "jarvis-cat",
@@ -77,16 +79,54 @@ DEFAULTS: dict = {
 _RESOLVED_URL: str | None = None      # one resolution per process, so a probe never runs twice
 
 
-def repo_root() -> Path | None:
-    """Folder that holds server.js. JARVIS_HOME wins, else walk up from here. None if there is none."""
-    env = os.environ.get("JARVIS_HOME")
-    if env and (Path(env) / "server.js").exists():
-        return Path(env)
+def _server_dirs(cfg: dict | None = None) -> list:
+    """Every folder worth looking in for server.js, in the order worth trying.
+
+    A frozen exe has no repo around it, so the bundle and the data dir have to be on this
+    list too; without them repo_root() was None, ensure_running() gave up, and the brain
+    never started while the app still looked connected.
+    """
+    out: list = []
+    for raw in (os.environ.get("JARVIS_HOME"), (cfg or {}).get("jarvis_home")):
+        if raw:
+            out.append(Path(str(raw)).expanduser())
+    out.append(DATA_DIR)
+    out.append(Path.home() / "Jarvis")
     here = Path(__file__).resolve().parent
-    for candidate in (here.parent, *here.parents):
+    out += [here.parent, *here.parents]
+    bundle = getattr(sys, "_MEIPASS", "")        # PyInstaller's temp extract dir
+    if bundle:
+        out += [Path(bundle), Path(bundle) / "seed"]
+    out.append(Path.cwd())
+    seen: list = []
+    for path in out:
+        try:
+            path = path.resolve()
+        except OSError:
+            continue
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def repo_root(cfg: dict | None = None) -> Path | None:
+    """Folder that holds server.js, or None. Never guesses: the folder has to have the file."""
+    for candidate in _server_dirs(cfg):
         if (candidate / "server.js").exists():
             return candidate
     return None
+
+
+def server_problem(cfg: dict | None = None) -> str:
+    """Why a local server cannot be started, naming the folder that is short a file."""
+    root = repo_root(cfg)
+    if root is None:
+        tried = ", ".join(str(p) for p in _server_dirs(cfg)[:4])
+        return ("server.js isn't beside the app. Point jarvis_home (or JARVIS_HOME) at the "
+                f"Jarvis folder; looked in {tried}")
+    if not (root / "node_modules").exists():
+        return f"{root} has server.js but no node_modules, run npm install there once"
+    return ""
 
 
 def code_dir() -> Path:
