@@ -105,6 +105,7 @@ class Controller(QObject):
         self.shutting_down = False
         self.voice_turn = False
         self._stt_error = ""
+        self._stt_handsfree = False       # did the last clip come from the open mic, not the talk button?
         self.pending_idea = ""            # the pitch waiting for yes / another / no
         self.pending_at = 0.0
         self.passed_ideas: list[str] = []
@@ -139,6 +140,7 @@ class Controller(QObject):
         self.bar.submitted.connect(self.submit)
         self.bar.mic_down.connect(self.voice_down)
         self.bar.mic_up.connect(self.voice_up)
+        self.bar.input.textEdited.connect(self.on_typing)
 
         self.quip_timer = QTimer(self)
         self.quip_timer.setSingleShot(True)
@@ -532,6 +534,7 @@ class Controller(QObject):
         text = (text or "").strip()
         if not text:
             return
+        self.on_typing()
         if not self.brain_ok:
             # The separate bar window can't show a brain problem, so put the answer bar up too.
             self.open_bar()
@@ -1015,6 +1018,7 @@ class Controller(QObject):
             self.say("too short, hold a bit longer", 2500)
             return
         self.say("listening…", 4000)
+        self._stt_handsfree = False
         threading.Thread(target=self._stt_worker, args=(wav,), daemon=True).start()
 
     def _stt_worker(self, wav: bytes) -> None:
@@ -1030,8 +1034,13 @@ class Controller(QObject):
         self.bridge.transcript.emit(text)
 
     def on_transcript(self, text: str) -> None:
+        if self._stt_handsfree and not self.session.active:
+            return          # the conversation ended (typing, hide, stop) while this clip was being transcribed
         if not text:
             why = (getattr(self, "_stt_error", "") or "").strip()
+            if not why and self._stt_handsfree:
+                self.turn_over()        # open mic picked up a noise, not words: keep listening, say nothing
+                return
             self.say(why if why else "didn't catch that", 6000 if why else 2500)
             if why:
                 self.speak(why)
@@ -1052,7 +1061,13 @@ class Controller(QObject):
     # ----- hands-free conversation --------------------------------------
     def _utterance(self, wav: bytes) -> None:
         """A full spoken sentence arrived from the mic thread. Transcribe it off that thread."""
+        self._stt_handsfree = True
         threading.Thread(target=self._stt_worker, args=(wav,), daemon=True).start()
+
+    def on_typing(self, _text: str = "") -> None:
+        """The keyboard is in use: close the open mic so key clicks are not heard as speech."""
+        if self.session.active:
+            self.session.end("typing")
 
     def start_conversation(self) -> None:
         if self.session.active or not self.pet.isVisible():
