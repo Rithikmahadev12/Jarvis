@@ -192,7 +192,8 @@ class Controller(QObject):
                 wake = WakeWord(self.bridge.double_clap.emit, float(wcfg.get("threshold", 0.5)))
                 if wake.start():
                     self.wake = wake
-                    print('  wake    : say "hey jarvis"')
+                else:
+                    print(f"  wake    : off ({wake.error or 'model did not load'})")
         self.watch_timer.start(2000)
         if (self.cfg.get("widgets") or {}).get("restore", True):
             n = self.overlays.restore()
@@ -310,7 +311,10 @@ class Controller(QObject):
 
     def _mic_tap(self, block, now: float) -> None:
         self.session.feed(block, now)
-        if self.wake and not self.session.active and not self.speaker.speaking:
+        # Every block, not only when the session is idle: while a conversation was
+        # open the wake word was deaf for 25 s at a time. The speaker check stays so
+        # Jarvis cannot wake itself with its own voice.
+        if self.wake and not self.speaker.speaking:
             self.wake.feed(block)
 
     def set_notch(self, on: bool) -> None:

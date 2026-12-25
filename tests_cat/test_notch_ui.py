@@ -126,17 +126,19 @@ class Menu(unittest.TestCase):
 
 
 class Bar(unittest.TestCase):
-    def test_geometry_is_620_by_64_and_centred(self):
+    def test_geometry_is_420_by_52_and_centred(self):
         g = textbar.geometry(1920, 1080)
-        self.assertEqual(g["w"], 620)
-        self.assertEqual(g["h"], 64)
-        self.assertEqual(g["x"], (1920 - 620) // 2)
+        self.assertEqual(g["w"], textbar.WIDTH)
+        self.assertEqual(g["h"], textbar.HEIGHT)
+        self.assertEqual(textbar.WIDTH, 420)
+        self.assertEqual(textbar.HEIGHT, 52)
+        self.assertEqual(g["x"], (1920 - textbar.WIDTH) // 2)
         self.assertGreater(g["y"], 0)
 
     def test_entry_sits_between_the_glyph_and_the_keycap(self):
-        r = textbar.entry_rect(620)
+        r = textbar.entry_rect(textbar.WIDTH)
         self.assertGreater(r["x"], textbar.PAD + textbar.GLYPH)
-        self.assertLess(r["x"] + r["w"], 620 - textbar.PAD)
+        self.assertLess(r["x"] + r["w"], textbar.WIDTH - textbar.PAD)
 
     def test_submit_line_reaches_the_callback(self):
         got = []

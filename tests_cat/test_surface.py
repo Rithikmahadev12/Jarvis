@@ -171,15 +171,15 @@ class BarDraw(unittest.TestCase):
         self.assertIn(item, [i["id"] for i in self.bar._canvas.items])
 
     def test_the_reply_row_grows_the_bar(self):
-        self.assertEqual(self.bar._body_height(), 64)
+        self.assertEqual(self.bar._body_height(), textbar.HEIGHT)
         self.bar.set_reply("on it — one moment")
-        self.assertEqual(self.bar._body_height(), 104)
+        self.assertEqual(self.bar._body_height(), textbar.HEIGHT + textbar.REPLY_H)
 
     def test_geometry_at_half_again_uses_real_pixels(self):
         g = textbar.geometry(1920, 1080, textbar.HEIGHT, 1.5)
-        self.assertEqual(g["w"], 930)
-        self.assertEqual(g["h"], 96)
-        self.assertEqual(g["x"], (1920 - 930) // 2)
+        self.assertEqual(g["w"], int(round(textbar.WIDTH * 1.5)))
+        self.assertEqual(g["h"], int(round(textbar.HEIGHT * 1.5)))
+        self.assertEqual(g["x"], (1920 - g["w"]) // 2)
 
     def test_keycap_is_on_the_right(self):
         cap = textbar.keycap_rect(620)

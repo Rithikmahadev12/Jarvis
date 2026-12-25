@@ -5,7 +5,7 @@ Its own window and its own process, the same way the island is: Tk wants its own
 main loop and the app is Qt. One command per line on stdin, one line per event
 on stdout, exactly like the island.
 
-The look is the launcher everybody copies: a 620x64 panel, 12 px corners on an
+The look is the launcher everybody copies: a 420x52 panel, 12 px corners on an
 antialiased bitmap, a near-black surface, a 1 px hairline that only brightens
 when it has focus, a leading glyph, a borderless input, and an `esc` keycap on
 the right. A reply grows the bar by a row underneath rather than squeezing in.
@@ -38,15 +38,15 @@ ACCENT = "#5b8cff"
 KEYCAP = "#202027"
 KEY = surface.KEY
 
-WIDTH = 620
-HEIGHT = 64
-REPLY_H = 40              # the extra row a reply adds under the input
+WIDTH = 420
+HEIGHT = 52
+REPLY_H = 34              # the extra row a reply adds under the input
 RADIUS = 12
-PAD = 18
-GLYPH = 16
-KEYCAP_W = 34
+PAD = 14
+GLYPH = 12
+KEYCAP_W = 28
 TOP_FRAC = 0.56           # where it sits down the screen
-MIN_W = 320
+MIN_W = 240
 SLIDE = 8                 # px of travel during the fade
 
 CREATE_NO_WINDOW = 0x08000000
@@ -204,12 +204,12 @@ class TextBarWindow:
         if cap_img is not None:
             c.create_image(cap["x"], cy - cap["h"] // 2, anchor="nw", image=cap_img, tags="body")
         c.create_text(cap["x"] + cap["w"] // 2, cy, text="esc", fill=MUTED,
-                      font=("Segoe UI", 8), tags="body")
+                      font=("Segoe UI", 7), tags="body")
 
         if self._reply:
             c.create_text(pad, int(round((HEIGHT + 14) * s)), anchor="nw",
                           width=int(round(w - pad * 2)), text=self._reply[:400],
-                          fill=MUTED, font=("Segoe UI", 10), tags="body")
+                          fill=MUTED, font=("Segoe UI", 9), tags="body")
 
         self._place_entry(w)
         if self._entry_item is not None:
@@ -323,7 +323,7 @@ class TextBarWindow:
         s = self._scale
         entry = tk.Entry(self._win, bg=SURFACE, fg=TEXT, insertbackground=ACCENT,
                          relief="flat", highlightthickness=0, borderwidth=0,
-                         font=("Segoe UI", int(round(13 * s))))
+                         font=("Segoe UI", int(round(11 * s))))
         entry.insert(0, "Ask Jarvis")
         entry.configure(fg=PLACEHOLDER)
 

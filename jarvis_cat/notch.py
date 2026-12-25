@@ -43,7 +43,7 @@ OPEN = "open"
 # Named widths/heights per state, as a fraction of screen width then px.
 _WIDTH = {HIDDEN: 0.0, PEEK: 0.16, OPEN: 0.30}
 _PEEK_H = 34
-_OPEN_H = 210
+_OPEN_H = 268
 _MIN_W = 220
 _MAX_W = 520
 _TOP_INSET = 0
@@ -164,7 +164,7 @@ DEFAULT_CONFIG = {
         "peek_ms": 1800,
         "autohide": True,
         "autohide_ms": 6000,
-        "tiles": ["face", "note", "clip", "media", "drop"],
+        "tiles": ["face", "note", "clip", "media"],
     }
 }
 

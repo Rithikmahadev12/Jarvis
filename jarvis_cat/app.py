@@ -20,6 +20,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--sensitivity", type=float, help="clap sensitivity, 1.0 default, higher is easier")
     ap.add_argument("--mic-device", help="sounddevice index or name")
     ap.add_argument("--test-mic", action="store_true", help="show a live mic meter to tune claps, then exit")
+    ap.add_argument("--test-wake", action="store_true", help="print the \"hey jarvis\" score to tune it, then exit")
     ap.add_argument("--notch-child", action="store_true", help="run only the notch island (internal)")
     ap.add_argument("--version", action="version", version=f"jarvis-cat {__version__}")
     args = ap.parse_args(argv)
@@ -42,6 +43,11 @@ def main(argv: Optional[list] = None) -> int:
     if args.test_mic:
         run_mic_test(cfg["claps"]["sensitivity"], cfg["mic_device"])
         return 0
+
+    if args.test_wake:
+        from .wake import run_wake_test
+        wcfg = cfg.get("wake_word") or {}
+        return run_wake_test(float(wcfg.get("threshold", 0.5)), cfg.get("mic_device"))
 
     if sys.platform.startswith("linux") and os.environ.get("XDG_SESSION_TYPE") == "wayland":
         os.environ.setdefault("QT_QPA_PLATFORM", "xcb")   # Wayland will not let a window place itself

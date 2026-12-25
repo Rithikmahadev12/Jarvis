@@ -10,3 +10,4 @@ node_modules/
 # api keys live in the repo-root .env, never in git
 .env
 .env.*
+$Recycle.Bin/

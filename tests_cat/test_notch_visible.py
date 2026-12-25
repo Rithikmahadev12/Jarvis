@@ -198,8 +198,8 @@ class Claps(unittest.TestCase):
 
 
 class Defaults(unittest.TestCase):
-    def test_wake_threshold_default_is_six_tenths(self):
-        self.assertEqual(config.DEFAULTS["wake_word"]["threshold"], 0.6)
+    def test_wake_threshold_default_is_openwakewords_range(self):
+        self.assertEqual(config.DEFAULTS["wake_word"]["threshold"], 0.5)
 
 
 if __name__ == "__main__":

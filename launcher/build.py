@@ -70,6 +70,20 @@ else:
 if Path(".env.example").exists():
     args += ["--add-data", f".env.example{os.pathsep}seed/.env.example"]
 
+# The wake model has to be inside the exe. openwakeword's download writes into its
+# own package folder, and --collect-all is not guaranteed to ship it — with no
+# model file the packaged build reported 'wake: off' and "hey jarvis" did nothing.
+try:
+    import openwakeword as _ow
+    _models = Path(_ow.__file__).resolve().parent / "resources" / "models"
+    if _models.exists():
+        args += ["--add-data", f"{_models}{os.pathsep}openwakeword/resources/models"]
+        print(f"bundling the wake models from {_models}")
+    else:
+        print("no openwakeword models folder: the exe will ship with no wake word")
+except Exception as exc:
+    print(f"openwakeword models not bundled: {exc}")
+
 # surface.py pulls Pillow in inside its functions, so the sweep above never sees it.
 # Without these the packed exe has no renderer and every shape falls back to a polygon.
 needed.update({"PIL", "PIL.Image", "PIL.ImageDraw", "PIL.ImageTk", "PIL.ImageChops"})

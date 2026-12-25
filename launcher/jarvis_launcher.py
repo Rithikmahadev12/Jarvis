@@ -17,6 +17,9 @@ DEFAULTS = {"repo": "Rithikmahadev12/Jarvis", "branch": "main", "token": "",
 STORED_ALIASES = {"JARVIS_URL": "server_url"}
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp"
 CODE, PREV, SHA, BAD = HOME / "code", HOME / "code.prev", HOME / "sha.txt", HOME / "bad.txt"
+RELEASE = "https://api.github.com/repos/{repo}/releases/tags/jarvis-latest"
+EXE_ASSET = "Jarvis-windows.zip"
+EXE_NEXT, EXE_STAMP = HOME / "exe-next", HOME / "exe-stamp.txt"
 FROZEN = getattr(sys, "frozen", False)
 
 
@@ -182,6 +185,116 @@ def update(cfg: dict) -> None:
     SHA.write_text(sha)
 
 
+def release_stamp(release: dict) -> str:
+    """When the exe asset last changed. Empty when the release has no exe asset."""
+    for asset in release.get("assets") or []:
+        if asset.get("name") == EXE_ASSET:
+            return str(asset.get("updated_at") or release.get("published_at") or "")
+    return ""
+
+
+def exe_is_newer(remote: str, stored: str) -> bool:
+    """ISO-8601 timestamps compare as strings: 2026-12-25T... > 2026-12-24T..."""
+    return bool(remote) and remote > (stored or "")
+
+
+def exe_dir_in_zip(names) -> str:
+    """The folder inside Jarvis-windows.zip that holds Jarvis.exe, or "" at the root."""
+    for name in names:
+        if name.lower().endswith("jarvis.exe"):
+            return name.rsplit("/", 1)[0] if "/" in name else ""
+    return ""
+
+
+def extract_exe(zip_bytes: bytes, dest: Path) -> bool:
+    """Unpack just the exe folder out of the release zip. False when it has no exe."""
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        names = z.namelist()
+        root = exe_dir_in_zip(names)
+        if not root and not any(n.lower().endswith("jarvis.exe") for n in names):
+            return False
+        prefix = (root + "/") if root else ""
+        shutil.rmtree(dest, ignore_errors=True)
+        for name in names:
+            if not name.startswith(prefix):
+                continue
+            rel = name[len(prefix):]
+            if not rel or rel.endswith("/") or ".." in rel.split("/"):
+                continue
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(z.read(name))
+    return (dest / "Jarvis.exe").exists()
+
+
+def exe_update(cfg: dict) -> bool:
+    """Fetch a newer exe into exe-next. True when one is waiting to be swapped in."""
+    try:
+        release = json.loads(get(RELEASE.format(repo=cfg["repo"]), cfg["token"]).decode("utf-8"))
+    except Exception as exc:
+        print(f"exe update: no release ({exc})")
+        return False
+    stamp = release_stamp(release)
+    if not stamp:
+        return False
+    stored = EXE_STAMP.read_text().strip() if EXE_STAMP.exists() else ""
+    if not exe_is_newer(stamp, stored):
+        return (EXE_NEXT / "Jarvis.exe").exists()
+    asset = next((a for a in release.get("assets") or [] if a.get("name") == EXE_ASSET), None)
+    if asset is None:
+        return False
+    try:
+        blob = get(asset["browser_download_url"], cfg["token"], "application/octet-stream")
+        if not extract_exe(blob, EXE_NEXT):
+            print("exe update: the release zip had no Jarvis.exe")
+            return False
+    except Exception as exc:
+        print(f"exe update skipped: {exc}")
+        return False
+    EXE_STAMP.write_text(stamp)
+    print(f"exe update: {stamp} unpacked into {EXE_NEXT}")
+    return True
+
+
+def swap_script(current: str, nxt: str, pid: int, exe: str = "Jarvis.exe") -> str:
+    """PowerShell: wait for this process to exit, replace the folder, start the new exe.
+
+    The running exe cannot be overwritten, so it waits on the PID; the old folder
+    is kept as .old until the new one is in place.
+    """
+    return "\r\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue",
+        "while ($p -and -not $p.HasExited) { Start-Sleep -Milliseconds 200; $p.Refresh() }",
+        "Start-Sleep -Milliseconds 400",
+        f"if (Test-Path '{current}.old') {{ Remove-Item -Recurse -Force '{current}.old' }}",
+        f"Move-Item -LiteralPath '{current}' -Destination '{current}.old'",
+        f"Move-Item -LiteralPath '{nxt}' -Destination '{current}'",
+        f"Start-Process -FilePath (Join-Path '{current}' '{exe}')",
+        f"Remove-Item -Recurse -Force '{current}.old'",
+    ])
+
+
+def spawn_swap() -> bool:
+    """Run that helper detached, so this process can exit straight after."""
+    if not FROZEN or sys.platform != "win32":
+        return False
+    current = Path(sys.executable).resolve().parent
+    if not (EXE_NEXT / "Jarvis.exe").exists():
+        return False
+    try:
+        script = HOME / "swap.ps1"
+        script.write_text(swap_script(str(current), str(EXE_NEXT), os.getpid()), encoding="utf-8")
+        flags = 0x08000000 | 0x00000008          # CREATE_NO_WINDOW | DETACHED_PROCESS
+        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                          "-WindowStyle", "Hidden", "-File", str(script)],
+                         creationflags=flags, close_fds=True)
+        return True
+    except Exception as exc:
+        print(f"exe swap not started: {exc}")
+        return False
+
+
 def seed() -> None:
     """First run: use the copy packed into the exe. Never overwrite anything already here."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -280,6 +393,19 @@ def main() -> int:
         update(cfg)
     except Exception as exc:
         print(f"update skipped: {exc}")
+    if "--restarted" in sys.argv and FROZEN:
+        try:
+            if exe_update(cfg) and spawn_swap():
+                print("restarting into the new exe")
+                return 0
+        except Exception as exc:
+            print(f"exe update skipped: {exc}")
+    pending = False
+    if FROZEN:
+        try:
+            pending = exe_update(cfg)
+        except Exception as exc:
+            print(f"exe update skipped: {exc}")
     if FROZEN:
         os.environ["JARVIS_LAUNCHER"] = sys.executable
     sys.path.insert(0, str(CODE))
@@ -291,7 +417,7 @@ def main() -> int:
         args = ["--no-server"]                      # no address and no server.js: don't pretend
     try:
         from jarvis_cat.app import main as run
-        return run(args)
+        code = run(args)
     except Exception:
         traceback.print_exc()
         if PREV.exists():                           # bad update: roll back, and do not fetch it again
@@ -299,7 +425,10 @@ def main() -> int:
                 SHA.replace(BAD)
             shutil.rmtree(CODE, ignore_errors=True)
             PREV.rename(CODE)
-        return 1
+        code = 1
+    if pending:
+        spawn_swap()                                # a fresh exe waits to be swapped in
+    return code
 
 
 if __name__ == "__main__":
