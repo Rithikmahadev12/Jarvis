@@ -84,4 +84,8 @@ All API keys (INFERWAY_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, E2B_API_KEY, ...) 
 
 `JARVIS_URL` is baked into the exe at build time so a fresh install asks nobody anything. Locally it is read from the repo-root `.env`. CI has no `.env` — that is the point of gitignoring it — so the workflow reads the repository *variable* `vars.JARVIS_URL` instead. Set it once under Settings → Secrets and variables → Actions → Variables; a secret will not work, `vars.` only reads variables. Unset, the build warns and ships an exe that asks on first run.
 
-At run time the address resolves in this order and stops at the first hit: the process environment, the repo-root `.env`, `%LOCALAPPDATA%\JarvisApp\.env`, `launcher.json`, then the dialog.
+At run time the address resolves in this order: the process environment, the repo-root `.env`, `%LOCALAPPDATA%\JarvisApp\.env`, `launcher.json`, the last address that answered, then any `url_fallbacks`, and finally the dialog. Every candidate except the dialog is health-checked against `/health`, so a blocked host is skipped and the one that answers is remembered instead of the exe booting into a dead address.
+
+## Built with
+
+Jarvis's notch is the island from [OpenPixel](https://github.com/JustNightt/OpenPixel) by justnightt, used under its Source-Available Personal Use & Mandatory Attribution licence. Its source is vendored unmodified in `third_party/openpixel/` with its licence; see `docs/OPENPIXEL-NOTCH.md`.

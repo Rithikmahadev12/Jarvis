@@ -10,6 +10,8 @@ from pathlib import Path
 CONFIG_PATH = Path.home() / ".jarvis-cat.json"
 LOG_DIR = Path.home() / ".jarvis-cat"
 DATA_DIR = Path(os.environ.get("JARVIS_DATA") or Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp")
+LAST_GOOD = DATA_DIR / "last-good-url.json"
+PROBE_TIMEOUT = 2.0
 
 DEFAULTS: dict = {
     "server_url": "http://localhost:3000",
@@ -17,6 +19,15 @@ DEFAULTS: dict = {
     "user": "",            # Jarvis profile key. Empty means owner.username from config.json
     "title": "Sir",
     "session_id": "jarvis-cat",
+    "url_fallbacks": [],   # tried in order when the configured address stops answering
+    "notch": {             # the island the exe's notch uses
+        "backend": "openpixel",            # "openpixel" = OpenPixel's island; "tk" = the built-in one
+        "peek_note": "",
+        "openpixel": {
+            "path": "",                    # empty = look in LOCALAPPDATA\\JarvisApp\\openpixel, then PATH
+            "port": 47823,                 # its loopback scripting port
+        },
+    },
     "claps": {
         "sensitivity": 1.0,   # higher = easier to trigger
         "min_gap": 0.16,      # seconds between the two claps, lower bound
@@ -62,6 +73,8 @@ DEFAULTS: dict = {
     },
     "quips": True,
 }
+
+_RESOLVED_URL: str | None = None      # one resolution per process, so a probe never runs twice
 
 
 def repo_root() -> Path | None:
@@ -142,7 +155,82 @@ def _owner_from_repo() -> str:
     return ""
 
 
+# ── the server address ────────────────────────────────────────────────────────
+
+def _clean(url: str) -> str:
+    return (url or "").strip().rstrip("/")
+
+
+def last_good_url() -> str:
+    """The address that answered last time. Empty when one never has."""
+    try:
+        data = json.loads(LAST_GOOD.read_text(encoding="utf-8"))
+        return _clean(str(data.get("url", "")))
+    except (OSError, ValueError):
+        return ""
+
+
+def remember_url(url: str) -> None:
+    """Keep an address that just worked, so a dead one is not retried first next launch."""
+    url = _clean(url)
+    if not url:
+        return
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        LAST_GOOD.write_text(json.dumps({"url": url}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def probe_url(url: str, timeout: float = PROBE_TIMEOUT) -> bool:
+    """Does this address answer its health check with a 200? Any failure is a no."""
+    import urllib.request
+    if not _clean(url):
+        return False
+    try:
+        req = urllib.request.Request(_clean(url) + "/health", headers={"User-Agent": "jarvis"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return getattr(r, "status", 200) == 200
+    except Exception:
+        return False
+
+
+def url_candidates(cfg: dict | None = None) -> list:
+    """Every address worth trying: last-known good, the configured one, then the fallbacks."""
+    cfg = cfg or {}
+    out: list = []
+    for url in [str(cfg.get("server_url") or ""), last_good_url()]:
+        url = _clean(url)
+        if url and url not in out:
+            out.append(url)
+    for url in (cfg.get("url_fallbacks") or []):
+        url = _clean(str(url))
+        if url and url not in out:
+            out.append(url)
+    return out
+
+
+def resolve_url(cfg: dict | None = None) -> str:
+    """First candidate that answers /health, in order. Dead ones are skipped and remembered past.
+
+    Nothing answering keeps the configured address (or the last good one) so the
+    app still starts and can say the brain is offline, instead of starting with none.
+    """
+    candidates = url_candidates(cfg)
+    for url in candidates:
+        if probe_url(url):
+            if url != _clean((cfg or {}).get("server_url") or ""):
+                print(f"  server  : {url} is the one answering; using it")
+            remember_url(url)
+            return url
+    if candidates:
+        print(f"  server  : nothing answered a health check ({len(candidates)} tried)")
+        return candidates[0]
+    return ""
+
+
 def load() -> dict:
+    global _RESOLVED_URL
     cfg = copy.deepcopy(DEFAULTS)
     try:
         _merge(cfg, json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
@@ -158,6 +246,11 @@ def load() -> dict:
         cfg["user"] = _owner_from_repo()
     cfg["user"] = cfg["user"].strip().lower()
     cfg["server_url"] = cfg["server_url"].rstrip("/")
+    if _RESOLVED_URL is None:
+        _RESOLVED_URL = resolve_url(cfg) if cfg["server_url"] or cfg.get("url_fallbacks") else ""
+    if _RESOLVED_URL:
+        cfg["server_url"] = _RESOLVED_URL
+    cfg["url_candidates"] = url_candidates(cfg)
     return cfg
 
 

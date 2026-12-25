@@ -1,15 +1,22 @@
 """
-jarvis_cat/notch_host.py — the Qt side of the notch.
+jarvis_cat/notch_host.py — which island shows, and the Tk one's process.
 
-The island is a Tk window, so it lives in its own process; this owns that
-process and talks to it one line at a time. Tk and Qt each get their own main
-loop and neither can deadlock the other.
+Two backends, one interface:
 
-The island reports what it is doing: it prints `peek`, `shown` or `hidden` on
-its stdout each time it settles into a state, and a reader thread here believes
-that rather than guessing from a stopwatch. A state line that never arrives is
-retried once and then reported, so a spawn that silently dies cannot leave the
-tray insisting the island is up.
+  openpixel  OpenPixel is installed, so its island is the notch. This pushes
+              states to its loopback API (jarvis_cat/openpixel.py). Nothing is
+              spawned here except the exe itself, if it is installed and shut.
+  tk         the built-in Tk island (jarvis_cat/notch.py) in its own process.
+              Tk and Qt each get their own main loop and can deadlock, so it
+              never runs in-process; this owns that process and talks to it one
+              line at a time, and the island prints `peek`, `shown` or `hidden`
+              as it settles so this believes it rather than guessing.
+
+The backend is chosen once per wake: JARVIS_NOTCH_BACKEND, else notch.backend
+in the settings, else openpixel. If OpenPixel is absent or its port stops
+answering, wake() degrades to the Tk island for the rest of the session instead
+of leaving no notch at all. jarvis_cat/notch.py and notch_cards.py are still
+shipped for exactly that.
 
 Nothing here runs off Windows: the input polling and the colour key are Win32.
 """
@@ -23,9 +30,11 @@ import threading
 import time
 
 from . import notch
+from . import openpixel
 
 CREATE_NO_WINDOW = 0x08000000
 ECHO_WAIT = 0.7          # how long to wait for the island to say where it is
+BACKEND_ENV = "JARVIS_NOTCH_BACKEND"
 
 PEEK = "peek"
 SHOWN = "shown"
@@ -39,6 +48,13 @@ def parse_state(line: str) -> str | None:
     return word if word in _STATES else None
 
 
+def _settings(root_dir: str) -> dict:
+    try:
+        return notch.load_config(root_dir)["notch"]
+    except Exception:
+        return {}
+
+
 class NotchHost:
     def __init__(self, root_dir: str | None = None) -> None:
         self.root_dir = root_dir or os.environ.get("JARVIS_ROOT") or os.getcwd()
@@ -47,10 +63,55 @@ class NotchHost:
         self._lock = threading.Lock()
         self._echoed = 0             # state lines seen; a retry waits for this to move
         self._shown_until = 0.0      # safety net under the state, not the decision
+        self._backend = ""           # "" until something happens, then "openpixel" or "tk"
+        self._bridge: openpixel.Bridge | None = None
+        self._built_tried = False
 
     @property
     def supported(self) -> bool:
         return sys.platform.startswith("win")
+
+    # --- choosing the island ---------------------------------------------
+    def _pref(self) -> str:
+        want = (os.environ.get(BACKEND_ENV) or _settings(self.root_dir).get("backend") or "openpixel")
+        return "tk" if str(want).strip().lower() in ("tk", "builtin", "fallback") else "openpixel"
+
+    def _ensure_bridge(self) -> openpixel.Bridge:
+        if self._bridge is None:
+            cfg = _settings(self.root_dir).get("openpixel") or {}
+            self._bridge = openpixel.Bridge(port=cfg.get("port") or openpixel.DEFAULT_PORT,
+                                            exe=str(cfg.get("path") or ""), root_dir=self.root_dir)
+        return self._bridge
+
+    def _resolve(self) -> str:
+        """The backend for this session. A degraded one stays degraded."""
+        if self._backend:
+            return self._backend
+        if self._pref() == "tk":
+            self._backend = "tk"
+            return "tk"
+        if not self.supported:
+            self._degrade("no Windows here")
+            return "tk"
+        bridge = self._ensure_bridge()
+        if bridge.available():
+            self._backend = "openpixel"
+            return "openpixel"
+        if not self._built_tried:                 # a missing exe may just need building once
+            self._built_tried = True
+            if bridge.ensure_built():
+                self._backend = "openpixel"
+                return "openpixel"
+        self._degrade(bridge.last_error or "OpenPixel is not installed")
+        return "tk"
+
+    def _degrade(self, reason: str) -> None:
+        if self._backend != "tk":
+            print(f"  notch   : OpenPixel unavailable ({reason}); using the built-in island")
+        self._backend = "tk"
+
+    def _bridge_up(self) -> bool:
+        return bool(self._backend == "openpixel" and self._bridge is not None and self._bridge.reachable())
 
     # --- process ---------------------------------------------------------
     def _alive(self) -> bool:
@@ -100,7 +161,7 @@ class NotchHost:
         if state == HIDDEN:
             self._shown_until = 0.0
         else:
-            cfg = notch.load_config(self.root_dir)["notch"]
+            cfg = _settings(self.root_dir)
             if cfg.get("autohide", True):
                 hold = (int(cfg.get("peek_ms", 1800)) + int(cfg.get("autohide_ms", 6000))) / 1000.0
                 self._shown_until = time.monotonic() + hold + 1.0
@@ -108,6 +169,7 @@ class NotchHost:
                 self._shown_until = float("inf")
 
     def send(self, line: str) -> None:
+        """One command to the Tk island. The openpixel backend has its own verbs."""
         stdin = getattr(self.proc, "stdin", None) if self.proc is not None else None
         if not self._alive() or stdin is None:
             return
@@ -118,6 +180,8 @@ class NotchHost:
             self.proc = None
 
     def stop(self) -> None:
+        if self._backend == "openpixel" and self._bridge is not None:
+            self._bridge.shutdown()
         self.send("quit")
         proc, self.proc = self.proc, None
         self._state = HIDDEN
@@ -131,14 +195,19 @@ class NotchHost:
             except Exception:
                 pass
 
-    # --- truth -----------------------------------------------------------
+    # --- truth ------------------------------------------------------------
     def visible(self) -> bool:
         with self._lock:
             state = self._state
-        return self._alive() and state != HIDDEN and time.monotonic() < (self._shown_until or 0)
+        if state == HIDDEN or time.monotonic() >= (self._shown_until or 0):
+            return False
+        return self._alive() or self._bridge_up()
 
     def _expect(self, tries: int = 2) -> None:
         """Wait for the island to say where it is. One retry, then say so."""
+        if self._backend == "openpixel":
+            return                   # a reachable loopback port is the answer; nothing to retry
+
         def wait() -> None:
             for attempt in range(tries):
                 seen = self._echoed
@@ -158,7 +227,7 @@ class NotchHost:
             self._apply(HIDDEN)
         threading.Thread(target=wait, daemon=True).start()
 
-    # --- controls --------------------------------------------------------
+    # --- controls ---------------------------------------------------------
     def enabled(self) -> bool:
         return notch.is_enabled(self.root_dir)
 
@@ -181,6 +250,14 @@ class NotchHost:
     def wake(self) -> None:
         if not self.enabled():
             return
+        if self._resolve() == "openpixel":
+            bridge = self._bridge
+            if bridge is not None and bridge.ensure_running():
+                note = str(_settings(self.root_dir).get("peek_note") or "")
+                if bridge.wake(note):
+                    self._apply(PEEK)
+                    return
+            self._degrade(bridge.last_error if bridge is not None else "no bridge")
         if not self._spawn():
             return
         self.send("show")
@@ -188,11 +265,23 @@ class NotchHost:
         self._expect()
 
     def open(self) -> None:
-        if self.enabled() and self._spawn():
+        if not self.enabled():
+            return
+        if self._resolve() == "openpixel":
+            bridge = self._bridge
+            if bridge is not None and bridge.ensure_running() and bridge.open():
+                self._apply(SHOWN)
+                return
+            self._degrade(bridge.last_error if bridge is not None else "no bridge")
+        if self._spawn():
             self.send("open")
             self._apply(SHOWN)
 
     def dismiss(self) -> None:
+        """Drop it. OpenPixel has no hide on its loopback, so this is Jarvis-local:
+        the island auto-hides itself and the tray stops calling it up."""
+        if self._backend == "openpixel" and self._bridge is not None:
+            self._bridge.dismiss()
         self.send("hide")
         self._apply(HIDDEN)
 
@@ -201,9 +290,27 @@ class NotchHost:
         if on:
             self.wake()
         else:
-            self.send("hide")
-            self._apply(HIDDEN)
+            self.dismiss()
         return on
 
     def toggle(self) -> bool:
         return self.set_enabled(not self.enabled())
+
+    # --- content, for openpixel -------------------------------------------
+    def card(self, title: str, text: str = "") -> bool:
+        """A card on the island. False when the Tk island is the one showing."""
+        if self._resolve() != "openpixel" or self._bridge is None:
+            return False
+        return self._bridge.card(title, text)
+
+    def counter(self, name: str, value, sub: str = "") -> bool:
+        """A live tile: a counter, a stat, a status line."""
+        if self._resolve() != "openpixel" or self._bridge is None:
+            return False
+        return self._bridge.tile(name, name.replace("_", " ").title(), value, sub)
+
+    def progress(self, name: str, status: str, step: str = "", percent: int | None = None) -> bool:
+        """A long task on its agent row."""
+        if self._resolve() != "openpixel" or self._bridge is None:
+            return False
+        return self._bridge.agent(name, status, step, percent)

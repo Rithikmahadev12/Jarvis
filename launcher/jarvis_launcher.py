@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 DEFAULTS = {"repo": "Rithikmahadev12/Jarvis", "branch": "main", "token": "",
-            "server_url": "", "autostart": True}
+            "server_url": "", "autostart": True, "url_fallbacks": []}
 # launcher.json stores the address under server_url; the environment and .env use JARVIS_URL.
 STORED_ALIASES = {"JARVIS_URL": "server_url"}
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "JarvisApp"
@@ -20,6 +20,7 @@ CODE, PREV, SHA, BAD = HOME / "code", HOME / "code.prev", HOME / "sha.txt", HOME
 RELEASE = "https://api.github.com/repos/{repo}/releases/tags/jarvis-latest"
 EXE_ASSET = "Jarvis-windows.zip"
 EXE_NEXT, EXE_STAMP = HOME / "exe-next", HOME / "exe-stamp.txt"
+LAST_GOOD = HOME / "last-good-url.json"
 FROZEN = getattr(sys, "frozen", False)
 
 
@@ -127,21 +128,93 @@ def ask_url() -> str:
     return (answer or "").strip().rstrip("/")
 
 
+def probe(url: str, timeout: float = 2.0) -> bool:
+    """Does this address answer its health check with a 200? Any failure is a no."""
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return False
+    try:
+        with urllib.request.urlopen(url + "/health", timeout=timeout) as r:
+            return getattr(r, "status", 200) == 200
+    except Exception:
+        return False
+
+
+def last_good() -> str:
+    """The address that answered last time. Empty when one never has."""
+    try:
+        return str(json.loads(LAST_GOOD.read_text(encoding="utf-8")).get("url", "") or "").strip().rstrip("/")
+    except (OSError, ValueError):
+        return ""
+
+
+def remember(url: str) -> None:
+    """Keep an address that just worked, so a blocked one is not tried first next launch."""
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        LAST_GOOD.write_text(json.dumps({"url": url.strip().rstrip("/")}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def candidates(cfg: dict) -> list:
+    """Addresses worth trying, in order: last good, the configured one, then the fallbacks."""
+    out: list = []
+    for url in [str(cfg.get("server_url") or ""), last_good()] + list(cfg.get("url_fallbacks") or []):
+        url = str(url or "").strip().rstrip("/")
+        if url and url not in out:
+            out.append(url)
+    return out
+
+
+def pick(cfg: dict, tries: list | None = None) -> str:
+    """First address that answers /health. `tries` lets a later call skip what already failed."""
+    for url in (tries if tries is not None else candidates(cfg)):
+        if probe(url):
+            remember(url)
+            print(f"server address is live: {url}")
+            return url
+        print(f"server address did not answer: {url}")
+    return ""
+
+
 def settings() -> dict:
-    """Environment first, then the .env files, then launcher.json. The dialog is the last resort."""
+    """Environment first, then the .env files, then launcher.json. Then any fallback that answers.
+
+    A blocked host used to be trusted forever: the exe booted, updated, and then
+    sat at "brain OFFLINE" with no way forward. Every candidate is health-checked
+    now, the first that answers wins, and it is remembered as last-good.
+    """
     path = HOME / "launcher.json"
     cfg = dict(DEFAULTS)
     if path.exists():
-        cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
+        try:
+            cfg.update(json.loads(path.read_text(encoding="utf-8-sig")))
+        except ValueError:
+            pass
+    if not isinstance(cfg.get("url_fallbacks"), list):
+        cfg["url_fallbacks"] = []
     resolved = resolve_env(("JARVIS_URL",))
     if "JARVIS_URL" in resolved:
         cfg["server_url"], source = resolved["JARVIS_URL"]
         print(f"server address from {source}")
+    cfg["server_url"] = str(cfg.get("server_url") or "").strip().rstrip("/")
+    # Order: what was set, then launcher.json's own value, then the last one that
+    # answered, then the fallbacks. Every one is health-checked, so a blocked host
+    # is skipped instead of being trusted until the brain reports OFFLINE.
+    order = candidates(cfg)
+    if order:
+        live = pick(cfg, order)
+        if live:
+            cfg["server_url"] = live
+        else:
+            cfg["server_url"] = order[0]
+            print("no address answered; keeping the first and letting the app retry")
     else:
-        cfg["server_url"] = ask_url()               # every other source was empty
+        cfg["server_url"] = ask_url()               # every source was empty
         print("server address from the dialog" if cfg["server_url"] else
               "no server address anywhere; starting with --no-server")
-    cfg["server_url"] = cfg["server_url"].strip().rstrip("/")
+        cfg["server_url"] = cfg["server_url"].strip().rstrip("/")
     os.environ["JARVIS_URL"] = cfg["server_url"]    # empty is a real answer, not a missing one
     path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     return cfg
@@ -409,6 +482,9 @@ def main() -> int:
     if FROZEN:
         os.environ["JARVIS_LAUNCHER"] = sys.executable
     sys.path.insert(0, str(CODE))
+    if cfg["server_url"] and not probe(cfg["server_url"]):
+        rest = [u for u in candidates(cfg) if u != cfg["server_url"]]
+        cfg["server_url"] = pick(cfg, rest)      # it died between settings() and here
     if cfg["server_url"]:
         args = ["--no-server", "--url", cfg["server_url"]]
     elif (repo_root() or CODE) and ((repo_root() or CODE) / "server.js").exists():

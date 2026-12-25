@@ -1,13 +1,3 @@
-__pycache__/
-*.pyc
-dist/
-build/
-*.spec.bak
-.jarvis/
-credentials.json
-node_modules/
-*.bak
-# api keys live in the repo-root .env, never in git
-.env
-.env.*
-$Recycle.Bin/
+
+# OpenPixel published by tools/openpixel/build.ps1
+openpixel-out/

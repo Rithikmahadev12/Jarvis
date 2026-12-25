@@ -3,6 +3,8 @@
 import ast
 import json
 import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -83,6 +85,23 @@ try:
         print("no openwakeword models folder: the exe will ship with no wake word")
 except Exception as exc:
     print(f"openwakeword models not bundled: {exc}")
+
+# The notch is OpenPixel's island. Its source is vendored, so publish the exe from it
+# and carry the output as openpixel/: without that the packaged app has no island and
+# falls back to the Tk one. A failed publish is loud but not fatal, by design.
+openpixel_out = Path("openpixel-out")
+if Path("third_party/openpixel/OpenPixel.csproj").exists() and not os.environ.get("JARVIS_NO_OPENPIXEL"):
+    print("building OpenPixel for the notch")
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                           "-File", "tools/openpixel/build.ps1", "-OutputDir", str(openpixel_out)],
+                          cwd=str(Path.cwd()))
+    if done.returncode != 0:
+        print(f"OpenPixel build failed (exit {done.returncode}): the exe will ship with the Tk island only")
+if (openpixel_out / "OpenPixel.exe").exists():
+    args += ["--add-data", f"{openpixel_out}{os.pathsep}openpixel"]
+    print(f"bundling the island from {openpixel_out}")
+else:
+    print("no OpenPixel.exe: the exe will ship with the Tk island only")
 
 # surface.py pulls Pillow in inside its functions, so the sweep above never sees it.
 # Without these the packed exe has no renderer and every shape falls back to a polygon.

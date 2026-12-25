@@ -3,7 +3,7 @@ name: build jarvis exe
 on:
   workflow_dispatch:
   push:
-    paths: ["launcher/**", "jarvis_cat/vendor/**", "pyproject.toml", ".github/workflows/jarvis-exe.yml"]
+    paths: ["launcher/**", "jarvis_cat/vendor/**", "third_party/**", "tools/**", "pyproject.toml", ".github/workflows/jarvis-exe.yml"]
 permissions:
   contents: write
 jobs:
@@ -14,6 +14,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # OpenPixel needs the .NET 10 SDK to publish; the island is bundled into the exe.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: pwsh -File tools/openpixel/build.ps1 -OutputDir openpixel-out
       - run: pip install . pyinstaller
       - run: python launcher/build.py
         env:
