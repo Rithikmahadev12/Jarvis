@@ -86,7 +86,9 @@ if [ -n "$PY" ]; then
   # Use "<python> -m uvicorn" instead of the bare "uvicorn" command. This works
   # regardless of whether pip's script shims are on PATH, since it just asks
   # the python interpreter to run the installed uvicorn module directly.
-  "$PY" -m uvicorn voice-server.server:app --host 0.0.0.0 --port 5050 &
+  # loopback only: Node is still restoring memory when this opens, and Render sends all
+  # public traffic to the first 0.0.0.0 port it finds, so /api/chat answered 404 here.
+  "$PY" -m uvicorn voice-server.server:app --host 127.0.0.1 --port 5050 &
 else
   echo "[STARTUP] Skipping voice server launch (no Python interpreter found earlier)."
 fi

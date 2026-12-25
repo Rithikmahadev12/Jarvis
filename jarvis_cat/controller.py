@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, notch_host, sysinfo, textbar, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_host, sysinfo, textbar, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -105,6 +105,7 @@ class Controller(QObject):
         self.shutting_down = False
         self.voice_turn = False
         self._stt_error = ""
+        self._waiting = False             # a message is with the server and its answer is not back yet
         self._stt_handsfree = False       # did the last clip come from the open mic, not the talk button?
         self.pending_idea = ""            # the pitch waiting for yes / another / no
         self.pending_at = 0.0
@@ -249,7 +250,8 @@ class Controller(QObject):
             self.speak(why)
             return True
         self.sketch.clear()
-        self.session.mark_busy()
+        if self.session.active:
+            self.session.mark_busy()
         self.pilot.start(text, guide=kind == "guide")
         return True
 
@@ -260,7 +262,8 @@ class Controller(QObject):
             self._pilot_done(why)
             return
         self.say("Screen control isn't working, asking my other brain.", 4000)
-        self.session.mark_busy()
+        if self.session.active:
+            self.session.mark_busy()
         msg = (task + "\n[Screen control is unavailable, so you cannot click or type on the PC. "
                "Answer or explain the steps, and do not claim you did it.]\n" + guard.NO_INVENTED_LINKS)
         threading.Thread(target=self._chat_worker, args=(msg, ""), daemon=True).start()
@@ -355,7 +358,7 @@ class Controller(QObject):
         self.speaker.speak(f"Yes, {self.title}?")    # the mic ignores itself while this plays
 
     def _sleep_ghost(self) -> None:
-        if (self.ghost and self.pet.isVisible() and not self.session.active and not self.current
+        if (self.ghost and self.pet.isVisible() and not self._waiting and not self.session.active and not self.current
                 and not self.bar.isVisible() and not self.speaker.speaking):
             self.hide_cat()
 
@@ -609,7 +612,8 @@ class Controller(QObject):
             return
         if act:                                       # the cat does this itself, no server needed
             self.bar.hide()
-            self.session.mark_busy()
+            if self.session.active:
+                self.session.mark_busy()
             self.pet.set_working(True, 6)
             self.say(act.spoken + "…", 2200)
             threading.Thread(target=self._action_worker, args=(act,), daemon=True).start()
@@ -619,7 +623,9 @@ class Controller(QObject):
             self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
             self.turn_over()
             return
-        self.session.mark_busy()
+        if self.session.active:
+            self.session.mark_busy()
+        self._waiting = True
         msg = text + "\n" + guard.NO_INVENTED_LINKS
         if self.ctx_window:
             msg += f'\n[Context: the window I was in is "{self.ctx_window}"]'
@@ -698,6 +704,7 @@ class Controller(QObject):
             self.bridge.reply.emit("error", f"{type(exc).__name__}: {exc}")
 
     def on_reply(self, kind: str, text: str) -> None:
+        self._waiting = False
         self.pet.set_working(False)
         if not self.pet.isVisible():
             return
@@ -783,7 +790,8 @@ class Controller(QObject):
         if widgetspec.looks_like_widget_request(t) and self.brain_ok:
             self.voice_turn = spoken or self.session.active
             self.bar.hide()
-            self.session.mark_busy()
+            if self.session.active:
+                self.session.mark_busy()
             self.pet.set_working(True, 8)
             self.say(f"Designing that, {self.title}.", 2500)
             threading.Thread(target=self._widget_worker, args=(t,), daemon=True).start()
@@ -922,7 +930,8 @@ class Controller(QObject):
             self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
             self.turn_over()
             return
-        self.session.mark_busy()
+        if self.session.active:
+            self.session.mark_busy()
         self.bar.hide()
         self.pet.set_working(True)
         self.say(f"Thinking of one worth your time, {self.title}.", 3000)
@@ -990,7 +999,8 @@ class Controller(QObject):
                 self.say(f"Jarvis server is offline. {self.brain_msg}", 5000)
                 self.turn_over()
                 return
-            self.session.mark_busy()
+            if self.session.active:
+                self.session.mark_busy()
             self.pet.set_working(True)
             self.say(f"On it. You'll get an Allow card before any code changes, {self.title}.", 4000)
             self.speak(f"Starting. You'll get an Allow card before any code changes, {self.title}.")

@@ -31,7 +31,7 @@ import types
 
 from PIL import Image, ImageDraw
 
-import actions
+import ledger
 import frames
 import targets
 import verify
@@ -160,7 +160,7 @@ def stale_case() -> dict:
 
 
 def revise_case() -> dict:
-    led = actions.Ledger()
+    led = ledger.Ledger()
     done = led.begin("click", "a1", "Logs tab")
     led.approve(done); led.fire(done); led.done(done)
     typed = led.begin("type", "b2", "Search", text="lightspeed block bypass")
@@ -172,7 +172,7 @@ def revise_case() -> dict:
         "cancelled_state": out["cancelled"].state,
         "kept": len(out["kept"]), "sent_kept": typed.sent,
         "rest_dropped": typed.typed_rest,
-        "ok": out["cancelled"].state == actions.CANCEL and len(out["kept"]) == 1
+        "ok": out["cancelled"].state == ledger.CANCEL and len(out["kept"]) == 1
               and typed.sent == 6,
     }
 

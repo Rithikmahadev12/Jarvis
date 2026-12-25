@@ -47,3 +47,24 @@ def test_typing_closes_the_mic_and_drops_the_late_clip():
     said = recorder(ctrl)
     hear(ctrl, "thank you")
     assert said == [] and ctrl.client.sent == []
+
+
+def test_cat_does_not_go_to_sleep_while_an_answer_is_on_the_way():
+    import threading
+    from tests_cat.test_controller import wait
+    ctrl, gate = make(), threading.Event()
+    ctrl.ghost = True
+    ctrl.client.chat = lambda msg, screen="": (gate.wait(3), "Four, Sir.")[1]
+    ctrl.submit("what is two plus two")
+    ctrl._sleep_ghost()                    # the timer that typing started fires mid-request
+    assert ctrl.pet.isVisible()
+    gate.set()
+    assert wait(lambda: ctrl.current)
+    assert ctrl.current["body"] == "Four, Sir."
+
+
+def test_a_typed_message_reaches_the_server_and_shows_the_answer():
+    from tests_cat.test_controller import wait
+    ctrl = make()
+    ctrl.submit("what is two plus two")
+    assert wait(lambda: ctrl.client.sent and ctrl.current)

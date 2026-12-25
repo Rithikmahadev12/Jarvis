@@ -13,7 +13,7 @@ import time
 
 from PIL import Image, ImageDraw
 
-import actions
+import ledger
 import frames
 import targets
 import verify
@@ -77,7 +77,7 @@ def test_drift() -> None:
 
 
 def test_revise() -> None:
-    led = actions.Ledger()
+    led = ledger.Ledger()
     one = led.begin("click", "id1", "Logs")
     led.approve(one); led.fire(one); led.done(one)
     two = led.begin("type", "id2", "Search", text="hello world")
@@ -91,9 +91,9 @@ def test_revise() -> None:
     three = led.begin("click", "id3", "Purge")
     led.approve(three)
     out = led.revise(three, "click the education zone instead")
-    check("revision cancels the pending step", out["cancelled"].state == actions.CANCEL)
+    check("revision cancels the pending step", out["cancelled"].state == ledger.CANCEL)
     check("revision keeps completed history", len(out["kept"]) == 2, str(len(out["kept"])))
-    check("revision opens a replacement", out["replacement"].state == actions.PROPOSE)
+    check("revision opens a replacement", out["replacement"].state == ledger.PROPOSE)
 
 
 def test_ocr_only() -> None:
