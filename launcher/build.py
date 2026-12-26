@@ -1,6 +1,7 @@
 """Build dist/Jarvis/Jarvis.exe. Run on Windows from the repo root: python launcher/build.py"""
 
 import ast
+import importlib.util
 import json
 import os
 import subprocess
@@ -40,6 +41,14 @@ def env_value(name: str) -> str:
     return ""
 
 
+def is_module(name: str) -> bool:
+    """True when name is itself a module, as ImageStat is in "from PIL import ImageStat"."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):     # the parent is not a package, or is not installed
+        return False
+
+
 # jarvis_cat is loaded from disk at run time, so PyInstaller has to be told what it imports.
 needed = {"tkinter", "tkinter.simpledialog"}
 for f in Path("jarvis_cat").rglob("*.py"):
@@ -48,6 +57,7 @@ for f in Path("jarvis_cat").rglob("*.py"):
             needed.update(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0:
             needed.add(node.module)
+            needed.update(n for n in (f"{node.module}.{a.name}" for a in node.names) if is_module(n))
 needed = {n for n in needed if n.split(".")[0] not in ("__future__", "jarvis_cat", "freefall")}
 
 args = ["launcher/jarvis_launcher.py", "--name", "Jarvis", "--noconsole", "--noconfirm",
