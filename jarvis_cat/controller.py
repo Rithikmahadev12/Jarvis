@@ -265,9 +265,13 @@ class Controller(QObject):
             self.pilot.finished.connect(self._pilot_done)
             self.pilot.fallback.connect(self._pilot_fallback)
             self.pilot.refused.connect(self._pilot_refused)
-        if not self.pilot.busy:                   # Skydive runs on Gemini Live
+        if not self.pilot.busy:                   # pick Skydive's model
             hands_cfg = self.cfg.get("hands") or {}
-            self.pilot.cfg = {**hands_cfg, "provider": "gemini-live"} if force else hands_cfg
+            # flash-lite answers in text and is far quicker per step than Live, which stays as the backup
+            if force or hands_cfg.get("provider") in (None, "", "gemini-live"):
+                hands_cfg = {**hands_cfg, "provider": "gemini:gemini-3.5-flash-lite",
+                             "fallback_provider": f"gemini-live:{pilot.DEFAULT_LIVE_MODEL}"}
+            self.pilot.cfg = hands_cfg
         why = "I'm still on the last one. Say stop to cancel it." if self.pilot.busy else self.pilot.problem()
         if why and not force and not self.pilot.busy and self.brain_ok:
             self._pilot_fallback(text, why)
