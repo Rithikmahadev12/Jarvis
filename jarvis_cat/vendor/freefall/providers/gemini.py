@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from typing import AsyncIterator, Sequence
 
 from ..redact import redact_provider_text
@@ -65,6 +67,33 @@ def _drop_thinking_for_retry(payload: dict, exc: ProviderError) -> bool:
     return payload["generationConfig"].pop("thinkingConfig", None) is not None
 
 
+# Each model has its own free limit, so when one is full the next takes the same request.
+# Biggest allowances first; Gemma is last because it allows few tokens a minute.
+POOL = (
+    "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
+    "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash",
+    "gemma-4-31b-it", "gemma-4-26b-a4b-it",
+)
+MAX_WAIT = 65.0                      # a per-minute limit has cleared by then
+_resting: dict[str, float] = {}      # model -> when it may be tried again
+_strikes: dict[str, int] = {}        # model -> full replies in a row
+
+
+def _rest_for(model: str, exc: ProviderError) -> float | None:
+    """Seconds to leave a model alone after this error, or None when another model can't help."""
+    text = str(exc)
+    if text.startswith(("HTTP 401 ", "HTTP 403 ")) or "API key" in text:
+        return None
+    if text.startswith("HTTP 429 ") or "RESOURCE_EXHAUSTED" in text:
+        _strikes[model] = _strikes.get(model, 0) + 1
+        return 3600.0 if _strikes[model] >= 3 else 60.0      # three in a row: its day is used up
+    if text.startswith(("HTTP 500 ", "HTTP 503 ")):
+        return 30.0
+    if text.startswith(("HTTP 400 ", "HTTP 404 ")):
+        return 86400.0                                       # this key or request can't use it
+    return None
+
+
 class GeminiProvider:
     supports_images = True
     supports_audio_in = True  # via inline audio parts; the MVP streams text only
@@ -91,10 +120,43 @@ class GeminiProvider:
     ) -> AsyncIterator[str]:
         if not self._key:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
-        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
+        if self.model not in POOL:
+            async for text in self._one(self.model, self.thinking, messages, images, max_tokens):
+                yield text
+            return
+        order = [self.model, *(m for m in POOL if m != self.model)]
+        waited, last = 0.0, None
+        while True:
+            now = time.monotonic()
+            model = next((m for m in order if _resting.get(m, 0) <= now), None)
+            if model is None:                                # all full: wait for the first to free up
+                pause = max(min(_resting[m] for m in order) - now, 0.1)
+                if waited + pause > MAX_WAIT:
+                    raise last or ProviderError("every Gemini model is at its limit, try again later")
+                await asyncio.sleep(pause)
+                waited += pause
+                continue
+            thinking = self.thinking if model == self.model else default_thinking(model)
+            yielded = False
+            try:
+                async for text in self._one(model, thinking, messages, images, max_tokens):
+                    yielded = True
+                    yield text
+                _strikes.pop(model, None)
+                return
+            except ProviderError as exc:
+                rest = None if yielded else _rest_for(model, exc)
+                if rest is None:
+                    raise
+                last = exc
+                _resting[model] = time.monotonic() + rest
+                print(f"  skydive : {model} unavailable, trying another ({str(exc)[:60]})")
+
+    async def _one(self, model, chosen, messages, images, max_tokens) -> AsyncIterator[str]:
+        url = f"{self.base_url}/models/{model}:streamGenerateContent?alt=sse"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         self.timing = StreamTiming()
-        payload = build_payload(messages, images, max_tokens, self.thinking)
+        payload = build_payload(messages, images, max_tokens, chosen)
         retried = False
         while True:
             yielded = False
@@ -127,7 +189,7 @@ class GeminiProvider:
                     self.timing = StreamTiming()
                     continue
                 raise
-            if retried and yielded:
+            if retried and yielded and model == self.model:
                 self.thinking = None
             self.timing.mark_done()
             return
