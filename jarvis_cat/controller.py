@@ -217,7 +217,7 @@ class Controller(QObject):
             wcfg = self.cfg.get("wake_word") or {}
             if self.listener and wcfg.get("enabled", True):
                 from .wake import WakeWord
-                wake = WakeWord(self.bridge.double_clap.emit, float(wcfg.get("threshold", 0.5)))
+                wake = WakeWord(self._on_wake_word, float(wcfg.get("threshold", 0.5)))
                 if wake.start():
                     self.wake = wake
                 else:
@@ -515,6 +515,11 @@ class Controller(QObject):
         self.pet.dismiss()
         self.ghost = str(self.cfg.get("look", "hidden")).lower() != "cat"
         self.pet.set_ghost(self.ghost)
+
+    def _on_wake_word(self) -> None:
+        """"Hey Jarvis" was heard, so the sentence that follows needn't repeat the name."""
+        self._named_until = time.monotonic() + 15.0
+        self.bridge.double_clap.emit()
 
     def on_double_clap(self) -> None:
         self.notch.wake()                         # hey jarvis and the clap both drop the island
@@ -1165,7 +1170,13 @@ class Controller(QObject):
                 self.speaker.stop()
                 self.turn_over()
                 return
+        if (self._stt_handsfree and not re.search(r"\bj[ae]rv[ie]s\b", text, re.I)
+                and time.monotonic() >= getattr(self, "_named_until", 0.0)):
+            self.turn_over()                    # not said to Jarvis: no reply, no thinking
+            return
         wants_cat, text = wake_phrase(text)
+        if text:
+            self._named_until = 0.0
         if wants_cat:
             self.show_cat()
         if not text:

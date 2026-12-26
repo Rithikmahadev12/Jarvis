@@ -46,8 +46,8 @@ DEFAULTS: dict = {
     "look": "hidden",         # "hidden" = no cat, just Jarvis; "cat" = the desktop cat
     "wake_word": {"enabled": True, "threshold": 0.5},   # "hey jarvis"
     "hands": {                # screen control and teaching
-        "provider": "inferway:qwen/qwen4-35b-a3b-uncensored",
-        "fallback_provider": "gemini:gemini-3.1-flash-lite",
+        "provider": "gemini-live",   # computer control; chat and code stay on the server's brain
+        "fallback_provider": "inferway:qwen/qwen4-35b-a3b-uncensored",
         "api_key": "",
         "dry_run": False,     # True = plan only, never touch the mouse
     },
