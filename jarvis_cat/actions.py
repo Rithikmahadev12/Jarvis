@@ -223,16 +223,19 @@ def send_compose(subject: str = "", title: Optional[Callable[[], str]] = None,
     if title is None and sys.platform != "win32":
         return False
     title, press = title or _foreground_title, press or _press_ctrl_enter
-    seen = ""
+    seen, same = "", 0
     for _ in range(20):
         sleep(0.5)
-        seen = title()
+        last, seen = seen, title()
+        same = same + 1 if seen == last else 0
         if _is_compose(seen, subject):
-            sleep(2.0)                          # let the fields finish loading
+            sleep(1.0)                          # let the fields finish loading
             if not _is_compose(title(), subject):
                 return False
             press()
             return True
+        if same >= 8 and "gmail" in seen.lower():    # loaded, but not a title we know: stop waiting
+            break
     print(f"  email   : no compose window in front, last title was {seen!r}")
     return False
 

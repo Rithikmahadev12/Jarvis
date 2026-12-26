@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_ask, notch_host, sysinfo, textbar, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_ask, notch_confirm, notch_host, sysinfo, textbar, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -347,24 +347,19 @@ class Controller(QObject):
             self.speaker.speak(text)
 
     def _pilot_confirm(self, question: str, answer) -> None:
-        # asked from the notch with no cat out: show the Allow card without bringing the cat
-        quiet = bool(getattr(self, "_notch_done", None)) and not self.pet.isVisible()
-
         def done(ok: bool) -> None:
-            self.close_card()
-            if quiet:
-                self.hide_cat(keep_notch=True)
             if not answer.done():
                 answer.set_result(ok)
-        if quiet:
-            self.ghost = True
-            self.pet.set_ghost(True)
-            self.pet.summon()
-        elif not self.pet.isVisible():
-            self.summon()
+
+        # from the notch, or with no cat out: a panel slides out beside the notch, and no cat
+        if getattr(self, "_notch_done", None) or not self.pet.isVisible():
+            if not getattr(self, "_confirm_panel", None):
+                self._confirm_panel = notch_confirm.NotchConfirm()
+            self._confirm_panel.ask(question, done)
+            return
         self.present({"title": "Allow this?", "body": question,
-                      "buttons": [("Cancel", lambda: done(False), "danger"),
-                                  ("Allow", lambda: done(True), "primary")]}, urgent=True)
+                      "buttons": [("Cancel", lambda: (self.close_card(), done(False)), "danger"),
+                                  ("Allow", lambda: (self.close_card(), done(True)), "primary")]}, urgent=True)
 
     def _pilot_done(self, summary: str) -> None:
         from_notch = bool(getattr(self, "_notch_done", None))
@@ -636,6 +631,8 @@ class Controller(QObject):
             self._notch_finish(f"Skydive couldn't start: {type(exc).__name__}: {exc}")
 
     def _notch_finish(self, message: str) -> None:
+        if getattr(self, "_confirm_panel", None):
+            self._confirm_panel.dismiss()        # the run is over, so its question is too
         done = getattr(self, "_notch_done", None)
         if done:
             self._notch_done, self._notch_result = None, message
