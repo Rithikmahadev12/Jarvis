@@ -13,7 +13,7 @@ const path = require('path');
 
 const STORE = path.join(__dirname, '..', 'data', 'initiative.json');
 const KEEP = 200;
-const MAX_PER_DAY = Number(process.env.INITIATIVE_MAX_PER_DAY || 3);
+const MAX_PER_DAY = Number(process.env.INITIATIVE_MAX_PER_DAY || 1);
 
 const today = () => new Date().toISOString().slice(0, 10);
 

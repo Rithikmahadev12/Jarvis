@@ -40,7 +40,7 @@ async function propose({ ctx = {}, send = null, think = null } = {}) {
   const idea = think
     ? await think({ ctx, past: state.read().ideas.slice(-30).map((i) => i.title) })
     : ideas.pick(ctx);
-  if (idea && think && state.alreadyTried(idea.title)) return { ok: false, why: 'the AI repeated an old idea' };
+  if (idea && think && !String(idea.key).startsWith('workflow:') && state.alreadyTried(idea.title)) return { ok: false, why: 'the AI repeated an old idea' };
   if (!idea) return { ok: false, why: 'nothing untried left' };
 
   const id = crypto.randomBytes(5).toString('hex');

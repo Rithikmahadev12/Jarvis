@@ -409,7 +409,7 @@ app.use("/api", OAuthRoute);
 const ownerSend = async (text) => {
   const owner = require("./whatsapp-manager").getOwnerAccount();
   if (!owner || !owner.whatsappApiKey) return console.warn("[OWNER-SEND] not sent: no WhatsApp is linked to the owner account");
-  await require("./whatsapp-send").sendText(owner.whatsappApiKey, text);
+  await require("./whatsapp-send").sendText(owner.whatsappApiKey, text, owner.whatsappUserId || null);
 };
 OAuthRoute.setSender(ownerSend);
 
@@ -427,7 +427,8 @@ Initiative.start({
   ctx: async () => {
     const st = await require("./earn").status().catch(() => null);
     const q = require("./earn/bounties").load();
-    return { sol: st && st.sol, bounties: (q.jobs || []).length };
+    const todos = require("./todos").list().filter((t) => t.status !== "done").slice(0, 15).map((t) => t.text || t.title);
+    return { sol: st && st.sol, bounties: (q.jobs || []).length, todos };
   },
 });
 

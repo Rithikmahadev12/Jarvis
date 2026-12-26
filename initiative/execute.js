@@ -42,6 +42,18 @@ async function run(id, { safeDeploy, send = null } = {}) {
   if (rec.status === 'pending') return { ok: false, why: 'not approved — it still needs a "do"' };
   if (rec.chosen !== 'do') return { ok: false, why: `already ${rec.chosen}` };
 
+  if (String(rec.key).startsWith('workflow:')) {
+    let report; let ok = true;
+    try {
+      await require('./brain').runWorkflow(rec.key.slice(9));
+      report = `▶️ Started "${rec.title}". Its progress is in the GitHub Actions tab.`;
+    } catch (e) { ok = false; report = `I couldn't start "${rec.title}": ${e.message}`; }
+    gate.finishIdea(id, ok ? 'shipped' : 'failed', report);
+    state.outcome(id, ok ? 'started' : 'failed', report);
+    if (send) { try { await send(report); } catch { /* loss is not fatal */ } }
+    return { ok, results: [], report };
+  }
+
   if (!(rec.targets || []).length) {                // an AI idea: there is no code to ship
     let report;
     try { report = `📋 Plan for "${rec.title}"\n\n${await require('./brain').plan(rec)}`; }

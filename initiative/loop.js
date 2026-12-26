@@ -50,15 +50,16 @@ async function tick({ think = null } = {}) {
 function start({ everyMs = TICK_MS, sender = null } = {}) {
   stop();
   if (sender) send = sender;
-  const run = () => tick({ think: brain.think })
+  const run = () => {                              // at most one unprompted text a day
+    const prev = state.last();
+    if (prev && Date.now() - Date.parse(prev.proposedAt) < STALE_MS) return;
+    tick({ think: brain.think })
     .then((r) => console.log(`[INITIATIVE] ${r.ok ? 'sent an idea' : r.why}`))
     .catch((e) => console.warn(`[INITIATIVE] ${e.message}`));
+  };
   timer = setInterval(run, everyMs);
   if (timer.unref) timer.unref();
-  first = setTimeout(() => {                        // don't wait 6 hours, or text on every restart
-    const prev = state.last();
-    if (!prev || Date.now() - Date.parse(prev.proposedAt) >= everyMs) run();
-  }, 2 * 60 * 1000);
+  first = setTimeout(run, 2 * 60 * 1000);           // shortly after the server starts
   if (first.unref) first.unref();
   return { ok: true, everyMs };
 }

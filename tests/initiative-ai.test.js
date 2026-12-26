@@ -13,3 +13,9 @@ test('an AI reply becomes an idea with no code targets', async () => {
 test('a reply with no idea is an error, not a silent blank', async () => {
   await assert.rejects(brain.think({ chat: async () => ({ content: 'no' }) }));
 });
+
+test('it can pick an earning job, and only an approved one', async () => {
+  const pick = async () => ({ content: '{"workflow":"earn-cycle.yml","why":"nothing else to do"}' });
+  assert.strictEqual((await brain.think({ chat: pick })).key, 'workflow:earn-cycle.yml');
+  await assert.rejects(brain.runWorkflow('outreach-run.yml'));
+});
