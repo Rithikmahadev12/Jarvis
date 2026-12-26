@@ -408,7 +408,7 @@ app.use("/api", OAuthRoute);
 // hand; this looks it up, so both features can talk to him from anywhere.
 const ownerSend = async (text) => {
   const owner = require("./whatsapp-manager").getOwnerAccount();
-  if (!owner || !owner.whatsappApiKey) return;
+  if (!owner || !owner.whatsappApiKey) return console.warn("[OWNER-SEND] not sent: no WhatsApp is linked to the owner account");
   await require("./whatsapp-send").sendText(owner.whatsappApiKey, text);
 };
 OAuthRoute.setSender(ownerSend);

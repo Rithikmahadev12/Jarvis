@@ -44,7 +44,7 @@ async function handleReply(text) {
 
     gate.decideIdea({ id, choice: 'do' });
     kick.push(id);
-    lines.push(`On it: ${rec.title}. Guards first, then it ships.`);
+    lines.push(`On it: ${rec.title}. Back shortly.`);
   }
 
   const reply = lines.join('\n');

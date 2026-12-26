@@ -14,10 +14,13 @@
 
 const publish = require('./propose');
 const state = require('./state');
+const gate = require('../approval-gate');
+const brain = require('./brain');
 
 const TICK_MS = Number(process.env.INITIATIVE_MS || 6 * 60 * 60 * 1000);
 
 let timer = null;
+let first = null;
 let send = null;
 let busy = null;
 let ctxFn = null;
@@ -26,24 +29,40 @@ const setBusy = (fn) => { busy = fn; };
 const setContext = (fn) => { ctxFn = fn; };
 const setSender = (fn) => { send = fn; };
 
-async function tick() {
-  if (state.earned()) return { ok: false, why: 'already earned' };
+const STALE_MS = 24 * 60 * 60 * 1000;
+
+async function tick({ think = null } = {}) {
+  if (think) {
+    for (const r of gate.pendingIdeas()) {          // unanswered for a day: drop it and move on
+      if (Date.now() - Date.parse(r.createdAt) < STALE_MS) continue;
+      gate.decideIdea({ id: r.id, choice: 'skip' });
+      state.outcome(r.id, 'skipped', 'no answer');
+    }
+  } else if (state.earned()) return { ok: false, why: 'already earned' };
   if (busy && busy()) return { ok: false, why: 'earn job in flight' };
 
   let ctx = {};
   try { ctx = ctxFn ? await ctxFn() : {}; } catch { ctx = {}; }
 
-  return publish.propose({ ctx, send });
+  return publish.propose({ ctx, send, think });
 }
 
 function start({ everyMs = TICK_MS, sender = null } = {}) {
   stop();
   if (sender) send = sender;
-  timer = setInterval(() => { tick().catch(() => {}); }, everyMs);
+  const run = () => tick({ think: brain.think })
+    .then((r) => console.log(`[INITIATIVE] ${r.ok ? 'sent an idea' : r.why}`))
+    .catch((e) => console.warn(`[INITIATIVE] ${e.message}`));
+  timer = setInterval(run, everyMs);
   if (timer.unref) timer.unref();
+  first = setTimeout(() => {                        // don't wait 6 hours, or text on every restart
+    const prev = state.last();
+    if (!prev || Date.now() - Date.parse(prev.proposedAt) >= everyMs) run();
+  }, 2 * 60 * 1000);
+  if (first.unref) first.unref();
   return { ok: true, everyMs };
 }
 
-function stop() { if (timer) clearInterval(timer); timer = null; }
+function stop() { if (timer) clearInterval(timer); clearTimeout(first); timer = null; }
 
 module.exports = { tick, start, stop, setBusy, setContext, setSender, TICK_MS };

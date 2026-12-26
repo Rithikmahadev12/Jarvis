@@ -13,7 +13,7 @@ const ideas = require('./ideas');
 
 function message(rec) {
   const lines = [];
-  lines.push('💸 Nothing has landed in the wallet yet, sir, so I went looking.');
+  lines.push('💡 I had an idea, sir. May I go ahead?');
   lines.push('');
   lines.push(`Idea: ${rec.title}`);
   if (rec.why) lines.push('', rec.why);
@@ -21,9 +21,11 @@ function message(rec) {
     lines.push('', `Touches: ${rec.targets.map((t) => t.relFilePath).join(', ')}`);
   }
   lines.push('');
-  lines.push('It goes through the guards before anything ships — syntax, no dropped exports, boots clean, else it stops and main is untouched.');
+  lines.push((rec.targets || []).length
+    ? 'It goes through the guards before anything ships — syntax, no dropped exports, boots clean, else it stops and main is untouched.'
+    : 'Nothing happens unless you say yes. On a yes I send you the full plan.');
   lines.push('');
-  lines.push(`"do ${rec.id}" builds it. "skip ${rec.id}" drops it and I'll think of another.`);
+  lines.push(`"do ${rec.id}" goes ahead. "skip ${rec.id}" drops it and I'll think of another.`);
   return lines.join('\n');
 }
 
@@ -31,11 +33,14 @@ function message(rec) {
  * propose({ ctx, send })
  * → { ok, record, sent } or { ok:false, why }
  */
-async function propose({ ctx = {}, send = null } = {}) {
+async function propose({ ctx = {}, send = null, think = null } = {}) {
   if (gate.pendingIdeas().length) return { ok: false, why: 'one idea already outstanding' };
   if (state.atCeiling()) return { ok: false, why: 'daily ceiling' };
 
-  const idea = ideas.pick(ctx);
+  const idea = think
+    ? await think({ ctx, past: state.read().ideas.slice(-30).map((i) => i.title) })
+    : ideas.pick(ctx);
+  if (idea && think && state.alreadyTried(idea.title)) return { ok: false, why: 'the AI repeated an old idea' };
   if (!idea) return { ok: false, why: 'nothing untried left' };
 
   const id = crypto.randomBytes(5).toString('hex');

@@ -42,6 +42,16 @@ async function run(id, { safeDeploy, send = null } = {}) {
   if (rec.status === 'pending') return { ok: false, why: 'not approved — it still needs a "do"' };
   if (rec.chosen !== 'do') return { ok: false, why: `already ${rec.chosen}` };
 
+  if (!(rec.targets || []).length) {                // an AI idea: there is no code to ship
+    let report;
+    try { report = `📋 Plan for "${rec.title}"\n\n${await require('./brain').plan(rec)}`; }
+    catch (e) { report = `I couldn't write the plan for "${rec.title}": ${e.message}`; }
+    gate.finishIdea(id, 'shipped', 'plan only');
+    state.outcome(id, 'planned');
+    if (send) { try { await send(report); } catch { /* loss is not fatal */ } }
+    return { ok: true, results: [], report };
+  }
+
   const deploy = safeDeploy || require('../safe-deploy');
   const results = [];
 
