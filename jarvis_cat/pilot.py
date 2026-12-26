@@ -120,7 +120,9 @@ def load_env(paths=None) -> None:
 
 def can_fall_back(error: str, commands: int, stopped: bool) -> bool:
     """Back up a broken run only: nothing done yet, not stopped by you, and not the model saying no."""
-    return not stopped and commands == 0 and not _REFUSAL.search(error or "")
+    # NVIDIA's outage message has "safety" in it, but it is a dead server and not the model saying no
+    error = (error or "").replace("content safety screening is temporarily unavailable", "unavailable")
+    return not stopped and commands == 0 and not _REFUSAL.search(error)
 
 
 def parse(text: str) -> Optional[str]:
