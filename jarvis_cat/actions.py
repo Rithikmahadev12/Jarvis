@@ -21,7 +21,7 @@ import urllib.request
 import webbrowser
 from dataclasses import dataclass
 from typing import Callable, Optional
-from urllib.parse import quote, quote_plus
+from urllib.parse import parse_qs, quote, quote_plus, urlsplit
 
 SITES = {
     "youtube": "https://www.youtube.com", "google": "https://www.google.com",
@@ -199,20 +199,41 @@ def _press_ctrl_enter() -> None:
         ctypes.windll.user32.keybd_event(key, 0, flags, 0)
 
 
-def send_compose(title: Optional[Callable[[], str]] = None, press: Optional[Callable[[], None]] = None,
+UNSENT = "The draft to "      # how run() starts when the draft is open and still needs Send
+
+
+def click_send_task(to: str) -> str:
+    """What the screen model is asked to do when the keyboard shortcut could not be used."""
+    return (f"A Gmail draft to {to} is open in the browser. Click its blue Send button once and change nothing "
+            "else. If that draft is not on screen, click nothing and say so.")
+
+
+def _is_compose(title: str, subject: str) -> bool:
+    """Gmail titles a draft window "Compose Mail - ...", or "<subject> - ..." once it has a subject."""
+    title, subject = title.lower(), subject.strip().lower()
+    if "compose mail" in title:
+        return True
+    return bool(subject) and title.startswith(subject + " - ") and "gmail" in title
+
+
+def send_compose(subject: str = "", title: Optional[Callable[[], str]] = None,
+                 press: Optional[Callable[[], None]] = None,
                  sleep: Callable[[float], None] = time.sleep) -> bool:
     """Press Ctrl+Enter, but only while Gmail's compose window is in front. False when it never was."""
     if title is None and sys.platform != "win32":
         return False
     title, press = title or _foreground_title, press or _press_ctrl_enter
-    for _ in range(40):
+    seen = ""
+    for _ in range(20):
         sleep(0.5)
-        if "compose mail" in title().lower():
+        seen = title()
+        if _is_compose(seen, subject):
             sleep(2.0)                          # let the fields finish loading
-            if "compose mail" not in title().lower():
+            if not _is_compose(title(), subject):
                 return False
             press()
             return True
+    print(f"  email   : no compose window in front, last title was {seen!r}")
     return False
 
 
@@ -339,7 +360,7 @@ def first_video_url(query: str, fetch: Optional[Callable[[str], str]] = None) ->
 
 def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
         resolver: Optional[Callable[[str], Optional[str]]] = None,
-        sender: Callable[[], bool] = send_compose) -> tuple[bool, str]:
+        sender: Callable[[str], bool] = send_compose) -> tuple[bool, str]:
     """Do it. Returns (ok, sentence the cat can say)."""
     if action.kind == "need_address":
         return False, action.spoken
@@ -348,9 +369,9 @@ def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
             return False, "I couldn't open your browser, so nothing was sent."
         if action.kind == "draft":
             return True, action.spoken
-        if sender():
+        if sender(parse_qs(urlsplit(action.target).query).get("su", [""])[0]):
             return True, f"I pressed send on the email to {action.label}. Check your Sent folder to be sure."
-        return False, (f"The draft to {action.label} is not sent: I couldn't confirm Gmail's compose window was "
+        return False, (f"{UNSENT}{action.label} is not sent: I couldn't confirm Gmail's compose window was "
                        "in front. Press Ctrl+Enter in that window to send it.")
     if action.kind == "snow":
         from . import snow

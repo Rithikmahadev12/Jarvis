@@ -347,11 +347,20 @@ class Controller(QObject):
             self.speaker.speak(text)
 
     def _pilot_confirm(self, question: str, answer) -> None:
+        # asked from the notch with no cat out: show the Allow card without bringing the cat
+        quiet = bool(getattr(self, "_notch_done", None)) and not self.pet.isVisible()
+
         def done(ok: bool) -> None:
             self.close_card()
+            if quiet:
+                self.hide_cat(keep_notch=True)
             if not answer.done():
                 answer.set_result(ok)
-        if not self.pet.isVisible():
+        if quiet:
+            self.ghost = True
+            self.pet.set_ghost(True)
+            self.pet.summon()
+        elif not self.pet.isVisible():
             self.summon()
         self.present({"title": "Allow this?", "body": question,
                       "buttons": [("Cancel", lambda: done(False), "danger"),
@@ -639,9 +648,16 @@ class Controller(QObject):
             return "Stopping."
         if not text:
             return ""
-        mail = actions.parse_action(text) if mode == "skydive" else None
-        if mail and mail.kind in ("email", "draft", "need_address"):
-            mode = ""                   # email has a direct route, no screen model needed
+        mail = actions.parse_action(text) if mode != "guide" else None
+        if mail and mail.kind == "email":
+            ok, reply = actions.run(mail)
+            if ok or not reply.startswith(actions.UNSENT):
+                self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))
+                return reply
+            # the draft is open but the shortcut was not safe to press: look at the screen instead
+            text, mode = actions.click_send_task(mail.label), "skydive"
+        elif mail and mail.kind in ("draft", "need_address"):
+            mode = ""
         if mode in ("skydive", "guide"):
             if getattr(self, "_notch_done", None):
                 return "I'm still on the last one. Press Stop to cancel it."
