@@ -2620,10 +2620,11 @@ int wantedInterval = needsHighHz
 
                 if (!inTabBar)
                 {
-                    if (_state.ActivePanel == PanelId.AiChat && _state.AiChatMessages.Count > 4)
+                    if (_state.ActivePanel == PanelId.AiChat)
                     {
-                        _state.AiChatScroll = Math.Clamp(_state.AiChatScroll + (e.Delta > 0 ? 2 : -2), 0,
-                            Math.Max(0, _state.AiChatMessages.Count - 1));
+                        // Pixels up from the newest message; the renderer clamps the top end.
+                        // Always consumed, so the wheel over the chat never switches tabs.
+                        _state.AiChatScroll = Math.Max(0, _state.AiChatScroll + (e.Delta > 0 ? 36 : -36));
                         RenderIslandNow();
                         return;
                     }

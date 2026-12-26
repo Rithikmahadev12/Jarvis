@@ -675,38 +675,43 @@ namespace OpenPixel.UI
             }
             else
             {
-                const float lineH = 12.3f;
-                float used = 0.0f;
-                var visible = new List<(AiChatMessage Msg, float Height)>();
-                int end = Math.Max(0, state.AiChatMessages.Count - 1 - Math.Max(0, state.AiChatScroll));
-                for (int i = end; i >= 0; i--)
+                var rows = new List<(AiChatMessage Msg, float Height, float Width)>();
+                float total = 0.0f;
+                AiChatMessage[] chat;
+                lock (state.SyncRoot) chat = state.AiChatMessages.ToArray();
+                foreach (AiChatMessage msg in chat)
                 {
-                    AiChatMessage msg = state.AiChatMessages[i];
-                    float h = 16.0f + Math.Clamp((int)Math.Ceiling(Math.Max(1, (msg.Content ?? "").Length) / 48.0), 1, 8) * lineH;
-                    if (used + h > area.Height && visible.Count > 0) break;
-                    visible.Insert(0, (msg, h));
-                    used += h + 6.0f;
+                    float w2 = msg.Role == "user"
+                        ? Math.Min(area.Width * 0.94f, 56.0f + (msg.Content ?? "").Length * 6.0f)
+                        : area.Width * 0.86f;
+                    w2 = Math.Max(96.0f, Math.Min(w2, area.Width));
+                    float h = 20.0f + r.MeasureWrappedHeightDip(msg.Content ?? "", w2 - 18.0f, 9.5f, false);
+                    rows.Add((msg, h, w2));
+                    total += h + 6.0f;
                 }
+                state.AiChatScroll = Math.Clamp(state.AiChatScroll, 0, (int)MathF.Ceiling(Math.Max(0.0f, total - area.Height)));
 
-                float by = area.Y + Math.Max(0.0f, area.Height - used);
-                foreach (var (msg, height) in visible)
+                Region previousClip = r.G.Clip;
+                r.G.SetClip(new RectangleF(area.X, area.Y - 2.0f, area.Width, area.Height + 4.0f), CombineMode.Intersect);
+                float by = area.Bottom - total + state.AiChatScroll;
+                foreach (var (msg, height, bubbleW) in rows)
                 {
+                    if (by + height < area.Y || by > area.Bottom) { by += height + 6.0f; continue; }
                     bool user = msg.Role == "user";
-                    float bubbleW = user ? Math.Min(area.Width * 0.94f, 56.0f + (msg.Content ?? "").Length * 6.0f) : area.Width * 0.86f;
-                    bubbleW = Math.Max(96.0f, Math.Min(bubbleW, area.Width));
                     float bx = user ? area.Right - bubbleW : area.X;
                     var bubble = new RectangleF(bx, by + 11.0f, bubbleW, height - 6.0f);
                     r.FillRoundedRect(bubble, 10.0f, user
                         ? Color.FromArgb(48, theme.Accent.R, theme.Accent.G, theme.Accent.B)
                         : FeatureSurface(theme));
                     if (!user) r.DrawRoundedRect(bubble, 10.0f, FeatureBorder(theme), 1.0f);
-                    r.DrawTextStr(user ? "YOU" : "JARVIS", new RectangleF(bx + 8.0f, by - 1.0f, 40.0f, 11.0f),
+                    r.DrawTextStr(user ? "YOU" : "JARVIS", new RectangleF(bx + 8.0f, by - 1.0f, 70.0f, 11.0f),
                         7.3f, true, user ? theme.Accent : FeatureInk(theme, 130), mono: true);
                     r.DrawTextStr(msg.Content ?? "", new RectangleF(bubble.X + 9.0f, bubble.Y + 4.0f,
                         bubble.Width - 18.0f, bubble.Height - 8.0f), 9.5f, false, theme.TextPrimary,
                         vAlign: StringAlignment.Near, noWrap: false);
                     by += height + 6.0f;
                 }
+                r.G.Clip = previousClip;
                 if (state.AiChatBusy)
                 {
                     r.DrawTextStr("Thinking…", new RectangleF(area.X + 10.0f, area.Bottom - 16.0f, 120.0f, 14.0f),

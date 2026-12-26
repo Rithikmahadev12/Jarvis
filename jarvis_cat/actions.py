@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import webbrowser
 from dataclasses import dataclass
@@ -151,8 +152,75 @@ def _snow_intent(t: str) -> Optional[str]:
     return "off" if word.lower() in ("off", "stop") else "on"
 
 
+_ADDR = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+_POLITE = r"^\W*(?:(?:hey|ok|okay)\s+)?(?:jarvis[,\s]+)?(?:(?:please|can you|could you)\s+)*"
+_OPEN_MAIL = r"(?:open|go to)\s+(?:up\s+)?(?:my\s+)?(?:gmail|e-?mail)\s*(?:,|\band then\b|\band\b|\bthen\b)\s*"
+_SEND = r"(?:(?:send|write)\s+(?:an?\s+)?(?:e-?mail|mail)\s+to|e-?mail)\s+"
+_EMAIL_CMD = re.compile(rf"{_POLITE}(?:{_OPEN_MAIL})?{_SEND}(?P<to>{_ADDR})(?P<rest>.*)$", re.I | re.S)
+_EMAIL_NO_ADDR = re.compile(rf"{_POLITE}{_OPEN_MAIL}{_SEND}(?P<who>\S+)", re.I)
+
+
+def _email(text: str) -> Optional[Action]:
+    """"email bob@x.com hi" -> send. Only words given literally are ever sent."""
+    text = (text or "").strip()
+    m = _EMAIL_CMD.match(text)
+    if not m:
+        if _EMAIL_NO_ADDR.match(text):
+            return Action("need_address", "", "", "I need their full email address, like name@gmail.com. Nothing was sent.")
+        return None
+    to = m.group("to")
+    rest = m.group("rest").lstrip(" ,.:;-").rstrip()
+    rest = re.sub(r"^(?:and\s+)?(?:(?:e-?mail|say(?:ing)?|send|with (?:the )?(?:message|body))\b[\s,:]*)?", "", rest, flags=re.I)
+    parts = re.match(r"^(?:with\s+)?(?:the\s+)?subject\s+(?P<s>.+?)\s+(?:and\s+)?(?:body|message|saying)\s+(?P<b>.+)$",
+                     rest, re.I | re.S)
+    subject, body = (parts.group("s"), parts.group("b")) if parts else (rest.split("\n")[0][:60], rest)
+    # "about lunch" or "ask him..." describes a message, it is not the message
+    describes = re.match(r"^(?:about|regarding|asking|ask|telling|tell|that|explaining|to)\b", body, re.I)
+    extra = re.search(_ADDR, rest)
+    if not body or describes or extra:
+        url = "https://mail.google.com/mail/?view=cm&fs=1&to=" + quote(to)
+        return Action("draft", url, to, f"I opened a draft to {to} but sent nothing. To send, type: email {to} saying your message")
+    url = ("https://mail.google.com/mail/?view=cm&fs=1&to=" + quote(to)
+           + "&su=" + quote(subject) + "&body=" + quote(body))
+    return Action("email", url, to, f"Emailing {to}")
+
+
+def _foreground_title() -> str:
+    import ctypes
+    user32 = ctypes.windll.user32
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(user32.GetForegroundWindow(), buf, 512)
+    return buf.value
+
+
+def _press_ctrl_enter() -> None:
+    import ctypes
+    for key, flags in ((0x11, 0), (0x0D, 0), (0x0D, 2), (0x11, 2)):     # 2 = key up
+        ctypes.windll.user32.keybd_event(key, 0, flags, 0)
+
+
+def send_compose(title: Optional[Callable[[], str]] = None, press: Optional[Callable[[], None]] = None,
+                 sleep: Callable[[float], None] = time.sleep) -> bool:
+    """Press Ctrl+Enter, but only while Gmail's compose window is in front. False when it never was."""
+    if title is None and sys.platform != "win32":
+        return False
+    title, press = title or _foreground_title, press or _press_ctrl_enter
+    for _ in range(40):
+        sleep(0.5)
+        if "compose mail" in title().lower():
+            sleep(2.0)                          # let the fields finish loading
+            if "compose mail" not in title().lower():
+                return False
+            press()
+            return True
+    return False
+
+
 def parse_action(text: str) -> Optional[Action]:
     """Turn a request into a local Action, or None if it should go to Jarvis."""
+    mail = _email(text)
+    if mail:
+        return mail
     t = _clean(text)
     if not t or len(t) > 160:
         return None
@@ -270,8 +338,20 @@ def first_video_url(query: str, fetch: Optional[Callable[[str], str]] = None) ->
 
 
 def run(action: Action, opener: Callable[[str], bool] = webbrowser.open,
-        resolver: Optional[Callable[[str], Optional[str]]] = None) -> tuple[bool, str]:
+        resolver: Optional[Callable[[str], Optional[str]]] = None,
+        sender: Callable[[], bool] = send_compose) -> tuple[bool, str]:
     """Do it. Returns (ok, sentence the cat can say)."""
+    if action.kind == "need_address":
+        return False, action.spoken
+    if action.kind in ("email", "draft"):
+        if not opener(action.target):
+            return False, "I couldn't open your browser, so nothing was sent."
+        if action.kind == "draft":
+            return True, action.spoken
+        if sender():
+            return True, f"I pressed send on the email to {action.label}. Check your Sent folder to be sure."
+        return False, (f"The draft to {action.label} is not sent: I couldn't confirm Gmail's compose window was "
+                       "in front. Press Ctrl+Enter in that window to send it.")
     if action.kind == "snow":
         from . import snow
         return snow.start() if action.target == "on" else snow.stop()

@@ -273,8 +273,10 @@ class Controller(QObject):
             self._pilot_fallback(text, why)
             return True
         if why:
+            from_notch = bool(getattr(self, "_notch_done", None))
             self._notch_finish(why)
-            self.say(why, 6000)
+            if not from_notch:          # typed in the notch: answered there, no cat
+                self.say(why, 6000)
             self.speak(why)
             return True
         self.sketch.clear()
@@ -285,6 +287,12 @@ class Controller(QObject):
 
     def _pilot_fallback(self, task: str, why: str) -> None:
         """Screen control is broken (no key, outage, limit): let Jarvis's normal brain answer."""
+        msg = (task + "\n[Screen control is unavailable, so you cannot click or type on the PC. "
+               "Answer or explain the steps, and do not claim you did it.]\n" + guard.NO_INVENTED_LINKS)
+        if getattr(self, "_notch_done", None) and self.brain_ok:
+            print(f"  hands   : falling back to Jarvis chat ({why})")
+            threading.Thread(target=self._notch_chat, args=(msg, why), daemon=True).start()
+            return
         self._notch_finish(f"Skydive couldn't do it, so I'm passing it to Jarvis chat. {why}")
         print(f"  hands   : falling back to Jarvis chat ({why})")
         if not self.brain_ok:
@@ -293,12 +301,25 @@ class Controller(QObject):
         self.say("Screen control isn't working, asking my other brain.", 4000)
         if self.session.active:
             self.session.mark_busy()
-        msg = (task + "\n[Screen control is unavailable, so you cannot click or type on the PC. "
-               "Answer or explain the steps, and do not claim you did it.]\n" + guard.NO_INVENTED_LINKS)
         threading.Thread(target=self._chat_worker, args=(msg, ""), daemon=True).start()
+
+    def _notch_chat(self, msg: str, why: str) -> None:
+        """Fallback for a task typed in the notch: the answer goes back to the notch."""
+        try:
+            reply = guard.scrub(self.client.chat(msg, ""))[0]
+        except Exception as exc:
+            reply = f"Jarvis chat failed too: {type(exc).__name__}: {exc}"
+        self._notch_finish(f"Skydive couldn't do it: {why}\n\n{reply}")
+        self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))
 
     def _pilot_refused(self, task: str, words: str) -> None:
         """The hands model did nothing useful and said no: ask the unrestricted sandbox chat instead."""
+        if getattr(self, "_notch_done", None) and self.brain_ok:
+            msg = (f"{task}\n[The screen-control model could not do this and said: {words}. "
+                   "You cannot click or type on the PC. Answer as best you can, and do not claim you did it.]\n"
+                   + guard.NO_INVENTED_LINKS)
+            threading.Thread(target=self._notch_chat, args=(msg, words), daemon=True).start()
+            return
         self._notch_finish(f"Skydive couldn't do it, so I'm passing it to Jarvis chat. {words}")
         print(f"  hands   : refused ({words[:80]}), asking the sandbox chat")
         msg = (f"{task}\n[The screen-control model could not do this and said: {words}. "
@@ -320,7 +341,8 @@ class Controller(QObject):
                                             f"too ({type(exc).__name__}). Try again in a minute.")
 
     def _pilot_say(self, text: str) -> None:
-        self.say(text, 6000)
+        if not getattr(self, "_notch_done", None):
+            self.say(text, 6000)
         if self.voice_turn or self.session.active:
             self.speaker.speak(text)
 
@@ -336,11 +358,13 @@ class Controller(QObject):
                                   ("Allow", lambda: done(True), "primary")]}, urgent=True)
 
     def _pilot_done(self, summary: str) -> None:
+        from_notch = bool(getattr(self, "_notch_done", None))
         self._notch_finish(summary or "Done.")
         if not summary:
             self.turn_over()
             return
-        self.say(summary, 5000)
+        if not from_notch:
+            self.say(summary, 5000)
         if self.speaker.speaking:
             self.turn_over()
         else:
@@ -615,6 +639,9 @@ class Controller(QObject):
             return "Stopping."
         if not text:
             return ""
+        mail = actions.parse_action(text) if mode == "skydive" else None
+        if mail and mail.kind in ("email", "draft", "need_address"):
+            mode = ""                   # email has a direct route, no screen model needed
         if mode in ("skydive", "guide"):
             if getattr(self, "_notch_done", None):
                 return "I'm still on the last one. Press Stop to cancel it."

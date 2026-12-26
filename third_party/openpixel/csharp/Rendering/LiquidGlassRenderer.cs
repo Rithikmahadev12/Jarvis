@@ -1035,6 +1035,20 @@ namespace OpenPixel.Rendering
             catch { return text.Length * fontSizeDip * 0.52f; }
         }
 
+        // Height in DIPs of text wrapped to widthDip, sized the same way DrawTextStrCore sizes it.
+        public float MeasureWrappedHeightDip(string text, float widthDip, float fontSizeDip, bool bold)
+        {
+            if (_g == null || string.IsNullOrEmpty(text)) return fontSizeDip * 1.4f;
+            float scale = Math.Clamp(GlobalAppState.Instance.Settings.TextScale, 0.85f, 1.5f);
+            float surfaceDpi = _g.DpiY > 1.0f ? _g.DpiY : 96.0f;
+            float dipToPoints = UiFonts.IsGeist ? 0.77f : 0.80f;
+            float effectiveDip = fontSizeDip < 11.0f ? (fontSizeDip * 1.08f) : fontSizeDip;
+            float sz = Math.Max(7.5f, effectiveDip * scale * Math.Clamp(TextScaleMultiplier, 0.72f, 2.2f) * dipToPoints * (96.0f / surfaceDpi));
+            using Font f = UiFonts.Get(MathF.Round(sz * 10.0f) / 10.0f, bold, false, 6.0f);
+            using var fmt = new StringFormat();
+            return _g.MeasureString(Localization.T(text), f, (int)Math.Max(10.0f, widthDip), fmt).Height + 4.0f;
+        }
+
         private void DrawTextStrCore(
             string text, RectangleF rect, float fontSizeDip, bool bold, Color color,
             bool mono, StringAlignment hAlign, StringAlignment vAlign, bool noWrap)
