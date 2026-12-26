@@ -79,6 +79,8 @@ class OpenAICompatibleProvider:
         p = build_payload(self.model, messages, images, max_tokens)
         if self.think_off:
             p.update(OLLAMA_THINK_OFF)
+        elif "nemotron" in self.model:      # thinking would use up the reply before any command
+            p["chat_template_kwargs"] = {"enable_thinking": False}
         elif self.reasoning_effort:
             p["reasoning_effort"] = self.reasoning_effort
         return p

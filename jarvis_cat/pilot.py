@@ -31,6 +31,22 @@ FALLBACK = "\x00fallback:"
 REFUSED = "\x00refused:"
 
 
+NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+GEMINI_FAST = "gemini:gemini-3.5-flash-lite"
+
+
+def pick_hands(cfg: dict) -> dict:
+    """NVIDIA's free endpoint when there is a key for it, with Gemini behind it; Gemini alone otherwise."""
+    load_env()
+    key = os.environ.get("NVIDIA_API_KEY")
+    if not key:
+        return {**cfg, "provider": GEMINI_FAST, "fallback_provider": f"gemini-live:{DEFAULT_LIVE_MODEL}"}
+    os.environ["OPENAI_COMPATIBLE_API_KEY"] = key
+    os.environ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = NVIDIA_URL
+    return {**cfg, "provider": f"openai-compatible:{NVIDIA_MODEL}", "fallback_provider": GEMINI_FAST}
+
+
 def _resolve(spec: str, cfg: dict) -> str:
     """Expand the bare `gemini-live` alias into `gemini-live:<live_model>`."""
     if spec.strip() == "gemini-live":
