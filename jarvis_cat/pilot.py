@@ -163,6 +163,18 @@ class Sink:
         return await self.inner.execute(cmd, frame)
 
 
+# One Allow covers these for the rest of the task: they come from the screen being hard to read, not
+# from the step doing harm. Sending, deleting, paying, closing and risky-looking targets always ask.
+ROUTINE_REASONS = ("the focused element is", "multiline text presses Return", "no usable risk score")
+
+
+def is_routine(task: str, reason: str) -> bool:
+    if VENDOR not in sys.path:
+        sys.path.insert(0, VENDOR)
+    from freefall.decide.local import risky
+    return reason.startswith(ROUTINE_REASONS) and not risky(task)
+
+
 class Pilot(QObject):
     say = Signal(str)
     draw = Signal(object)
@@ -177,6 +189,7 @@ class Pilot(QObject):
         self.busy = False
         self._killswitch = None
         self._asking = False
+        self._task, self._approved = "", False
 
     def problem(self) -> str:
         """Why it cannot run, or '' when it can."""
@@ -207,6 +220,7 @@ class Pilot(QObject):
 
     def _thread(self, task: str, guide: bool) -> None:
         specs = provider_specs(self.cfg)
+        self._task, self._approved = task, False      # an Allow never carries to the next task
         summary = ""
         for i, spec in enumerate(specs):
             try:
@@ -229,11 +243,18 @@ class Pilot(QObject):
             self.finished.emit(summary)
 
     async def _ask(self, cmd, verdict) -> bool:
+        routine = is_routine(self._task, verdict.reason)
+        if routine and self._approved:
+            print(f"  hands   : already allowed for this task: {cmd.verb} ({verdict.reason[:60]})")
+            return True
+        note = "\nAllow covers small steps like this for the whole task." if routine else ""
         answer: concurrent.futures.Future = concurrent.futures.Future()
         self._asking = True
         try:
-            self.confirm.emit(f"{cmd.raw}\n({verdict.reason})", answer)
-            return await asyncio.wait_for(asyncio.wrap_future(answer), 60)
+            self.confirm.emit(f"{cmd.raw}\n({verdict.reason}){note}", answer)
+            ok = await asyncio.wait_for(asyncio.wrap_future(answer), 60)
+            self._approved = self._approved or bool(ok)
+            return ok
         except asyncio.TimeoutError:
             return False
         finally:
