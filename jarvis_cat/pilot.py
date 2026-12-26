@@ -37,14 +37,16 @@ GEMINI_FAST = "gemini:gemini-3.5-flash-lite"
 
 
 def pick_hands(cfg: dict) -> dict:
-    """NVIDIA's free endpoint when there is a key for it, with Gemini behind it; Gemini alone otherwise."""
+    """Gemini first (it rotates its own models), then Gemini Live, then NVIDIA when there is a key for it."""
     load_env()
+    cfg = {**cfg, "provider": GEMINI_FAST, "fallback_provider": f"gemini-live:{DEFAULT_LIVE_MODEL}"}
+    cfg.pop("last_resort_provider", None)
     key = os.environ.get("NVIDIA_API_KEY")
-    if not key:
-        return {**cfg, "provider": GEMINI_FAST, "fallback_provider": f"gemini-live:{DEFAULT_LIVE_MODEL}"}
-    os.environ["OPENAI_COMPATIBLE_API_KEY"] = key
-    os.environ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = NVIDIA_URL
-    return {**cfg, "provider": f"openai-compatible:{NVIDIA_MODEL}", "fallback_provider": GEMINI_FAST}
+    if key:
+        os.environ["OPENAI_COMPATIBLE_API_KEY"] = key
+        os.environ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = NVIDIA_URL
+        cfg["last_resort_provider"] = f"openai-compatible:{NVIDIA_MODEL}"
+    return cfg
 
 
 def _resolve(spec: str, cfg: dict) -> str:
@@ -68,7 +70,9 @@ def provider_specs(cfg: dict) -> list:
                 seen.append(spec)
         return seen
     fallback = str(cfg.get("fallback_provider") or DEFAULT_FALLBACK)
-    return [primary] if not fallback or fallback == primary else [primary, fallback]
+    chain = [primary] if not fallback or fallback == primary else [primary, fallback]
+    last = str(cfg.get("last_resort_provider") or "")
+    return chain + [last] if last and last not in chain else chain
 
 _LEAD = r"^(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:(?:please|can you|could you) )?"
 _GUIDE = re.compile(_LEAD + r"(?:teach me|show me (?:how|where)|guide me|walk me through|how do i|where (?:is|do i)|"
