@@ -9,6 +9,7 @@ own mistakes.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from . import render, tools as tools_mod
 
@@ -42,6 +43,22 @@ Call exit_plan when it is ready to show.
 
 def _result(ok: bool, body: str) -> str:
     return ("ok" if ok else "failed") + ":\n" + body
+
+
+def _screenshots(root: Path, text: str) -> list[str]:
+    """Image paths in a Skydive report that actually exist, newest-looking first."""
+    here = Path(root)
+    found: list[str] = []
+    for word in text.replace("`", " ").split():
+        token = word.strip(" \"'(),[]<>")
+        if token.lower().rsplit(".", 1)[-1] not in ("png", "jpg", "jpeg", "webp"):
+            continue
+        path = Path(token)
+        if not path.is_absolute():
+            path = here / token
+        if path.is_file() and str(path) not in found:
+            found.append(str(path))
+    return found[:3]
 
 
 class Agent:
@@ -167,7 +184,12 @@ class Agent:
         summary = self.hub.skydive(goal, expect, on_line)
         render.out(render.dim("  " + (summary or "done")[:300].replace("\n", " ")))
         tail = ("\nsteps:\n" + "\n".join(lines[-12:])) if lines else ""
-        return _result(True, (summary or "done") + tail)
+        body = (summary or "done") + tail
+        shots = _screenshots(self.tools.root, body)
+        if shots:
+            seen = self.model.describe(shots)
+            body += "\n\nscreen: " + (seen or "(no vision model, paths above)")
+        return _result(True, body)
 
     def _print_todos(self) -> None:
         for i, item in enumerate(self.todos, 1):

@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pathlib
+from pathlib import Path
 import shutil
 import tempfile
 import threading
@@ -13,6 +14,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import redirect_stdout
+from unittest import mock as _mock
 
 from . import agent as agent_mod, approve, session as session_mod, tools as tools_mod
 from .. import bridge as bridge_mod
@@ -80,6 +82,12 @@ class FakeModel:
     def ask(self, messages, specs):
         self.calls += 1
         return self.turns.pop(0) if self.turns else ("done", [], "")
+
+    def vision(self):
+        return False
+
+    def describe(self, paths):
+        return ""
 
 
 class FakeHub:
@@ -427,3 +435,78 @@ def run() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(run())
+
+
+class ModelRouteTests(unittest.TestCase):
+    """The brain order and the vision latch."""
+
+    def setUp(self) -> None:
+        from jarvis_cat.cli import model as model_mod
+
+        self.mod = model_mod
+        self.seen: list[str] = []
+        self.root = tempfile.mkdtemp(prefix="cli-model-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.env = _mock.patch.dict(os.environ, {"INFERWAY_API_KEY": "nv-infer-1",
+                                           "NVIDIA_API_KEY": "nv-nvidia-1",
+                                           "GEMINI_API_KEY": "g-1"}, clear=False)
+        self.env.start()
+
+    def tearDown(self) -> None:
+        self.env.stop()
+
+    def _fake(self, failing: dict[str, int] | None = None):
+        failing = failing or {}
+
+        def post(url, key, payload, header="authorization"):
+            self.seen.append(url)
+            for tier, status in failing.items():
+                if tier in url:
+                    raise self.mod.ModelError(f"HTTP {status}: nope", status)
+            return {"choices": [{"message": {"content": "ok", "tool_calls": []}}]}
+        return post
+
+    def test_inferway_is_tried_first(self) -> None:
+        model = self.mod.Model()
+        model._post = self._fake()
+        text, calls, error = model.ask([{"role": "user", "content": "hi"}], [])
+        self.assertEqual((text, calls, error), ("ok", [], ""))
+        self.assertIn("inferway.ai", self.seen[0])
+
+    def test_dead_gemini_key_is_latched_once(self) -> None:
+        model = self.mod.Model()
+        model._post = self._fake({"inferway": 429, "nvidia": 400, "gemini": 401})
+        model.ask([{"role": "user", "content": "hi"}], [])
+        self.assertIn("gemini", model.dead)
+        self.assertFalse(model.vision())
+        before = len(self.seen)
+        model.ask([{"role": "user", "content": "again"}], [])
+        self.assertEqual(len(self.seen), before + 1)  # inferway only, gemini skipped
+
+    def test_falls_through_to_nvidia_when_inferway_is_out(self) -> None:
+        model = self.mod.Model()
+        model._post = self._fake({"inferway": 429})
+        text, _calls, _error = model.ask([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(text, "ok")
+        self.assertTrue(any("nvidia" in u for u in self.seen))
+
+    def test_describe_needs_a_vision_key(self) -> None:
+        model = self.mod.Model()
+        model.dead["gemini"] = "HTTP 401"
+        self.assertEqual(model.describe(["/nonexistent.png"]), "")
+        self.assertTrue(self.mod.Model("x").vision())
+
+    def test_describe_posts_the_picture(self) -> None:
+        shot = Path(self.root) / "shot.png"
+        shot.write_bytes(b"\x89PNG\r\n\x1a\n fake")
+        model = self.mod.Model()
+        model._post = lambda url, key, payload, header="authorization": (
+            self.seen.append(url) or {"candidates": [{"content": {"parts": [{"text": "chrome, sign-in page"}]}}]})
+        self.assertEqual(model.describe([str(shot)]), "chrome, sign-in page")
+        self.assertIn("generateContent", self.seen[0])
+
+    def test_screenshots_finds_the_report_paths(self) -> None:
+        shot = Path(self.root) / "a.png"
+        shot.write_bytes(b"x")
+        got = agent_mod._screenshots(Path(self.root), "took a.png and nope.png")
+        self.assertEqual(got, [str(shot)])
