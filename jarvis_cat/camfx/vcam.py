@@ -170,13 +170,23 @@ class Receiver:
             self._view = self._map = None
 
 
+# UnityCapture registers one CLSID per architecture: the 64-bit filter's first
+# device is ...70010, the 32-bit one is ...70020 (Source/UnityCaptureFilter.cpp).
+_DEVICE_CLSIDS = ("{5C2CD55C-92AD-4999-8666-912BD3E70010}", "{5C2CD55C-92AD-4999-8666-912BD3E70020}")
+
+
 def installed() -> bool:
-    """True when the filter is registered in the machine's CLSID table."""
+    """True when the UnityCapture filter is registered in the machine's CLSID table."""
     if sys.platform != "win32":
         return False
     try:
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"CLSID\{AEAE1A44-2B4B-4C1C-AF5A-8AAE1B2A1234}\InprocServer32"):
-            return True
     except Exception:
         return False
+    for clsid in _DEVICE_CLSIDS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\InprocServer32"):
+                return True
+        except OSError:
+            continue
+    return False
