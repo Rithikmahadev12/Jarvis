@@ -70,10 +70,10 @@ def _drop_thinking_for_retry(payload: dict, exc: ProviderError) -> bool:
 
 
 # Each model has its own free limit, so when one is full the next takes the same request.
-# Biggest allowances first; Gemma is last because it allows few tokens a minute.
+# Smartest first; Gemma is last because it allows few tokens a minute.
 POOL = (
+    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview",
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
-    "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash",
     "gemma-4-31b-it", "gemma-4-26b-a4b-it",
 )
 MAX_WAIT = 65.0                      # a per-minute limit has cleared by then

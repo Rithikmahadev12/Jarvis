@@ -73,6 +73,9 @@ How to work:
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Check every new screenshot against what your last commands should have done, before doing anything else. Name what is on screen by its title and text, not by a guess from its icon.
 - If you opened the wrong app, window, tab or file, or typed in the wrong place, fix that FIRST: close or undo exactly what you opened or typed, then carry on. Never leave your own mistakes behind, and never close or delete anything the user already had open.
+- Before each step, ask what has to be true first (the right app in front, the right file open and saved, the cursor in the right box). If it is not true yet, do that step first. Never type until you can see where the text will go.
+- Aim carefully: when a target is small or close to another one, inspect that region first and click from the zoomed picture. Make at most one click that changes the screen, then END THE TURN and look.
+- If text went into the wrong place (a new tab, a search box, the wrong file), undo it with ctrl+z, or close the tab YOU made without saving it, and only then carry on.
 - Before done, check that the result really is on screen and that nothing you opened by mistake is still open. Never claim something worked that you have not seen.
 {draw_in_app}
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
