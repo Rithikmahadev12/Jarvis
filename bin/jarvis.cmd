@@ -1,7 +1,8 @@
 @echo off
 setlocal
 rem Runs from wherever you stand; the folder you started in stays the agent's root.
-pushd "%~dp0.." & set "JROOT=%CD%" & popd
+set "JROOT=%~dp0.."
+for %%I in ("%~dp0..") do set "JROOT=%%~fI"
 if not exist "%JROOT%\jarvis_cat\cli\__main__.py" (
   echo jarvis launcher: jarvis_cat\cli not found under "%JROOT%"
   exit /b 1
