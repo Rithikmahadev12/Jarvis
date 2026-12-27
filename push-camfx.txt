@@ -1,0 +1,45 @@
+camfx — wire it, install it, push it.
+
+FILES (all of these are in this zip, at these paths from your repo root):
+  jarvis_cat/snap.py  jarvis_cat/boxpen.py  jarvis_cat/pose_track.py  jarvis_cat/camfx.py
+  jarvis_cat/camfx_triggers.py  jarvis_cat/camfx_assets.py  jarvis_cat/vcam.py
+  jarvis_cat/camfx_wire.py  jarvis_cat/tests/__init__.py  jarvis_cat/tests/test_camfx.py
+  install-camfx.ps1
+
+WIRING — four lines in jarvis_cat/controller.py, nothing else changes:
+1. top of the file:           from . import camfx_wire
+2. in Controller.__init__:    self.camfx = camfx_wire.CamFXService(self.cfg)
+3. in shutdown():             self.camfx.stop()
+4. wrap the mic callback once, where the clap listener is registered:
+                              block_cb = camfx_wire.AudioTap(self.camfx).tie(block_cb)
+
+Then, wherever a spoken sentence becomes text and before it is sent to the server:
+    handled, said = self.camfx.ingest(text)
+    if handled:
+        self.say(said, 4000)
+        return
+
+Esc key handler:  self.camfx.escape()
+
+INSTALL (once, no OBS):
+cd C:\Users\Rithik\Jarvis
+powershell -ExecutionPolicy Bypass -File .\install-camfx.ps1
+
+PUSH — one line at a time, from C:\Users\Rithik\Jarvis:
+cd C:\Users\Rithik\Jarvis
+git status
+git checkout -b camfx
+git add jarvis_cat/snap.py jarvis_cat/boxpen.py jarvis_cat/pose_track.py jarvis_cat/camfx.py jarvis_cat/camfx_triggers.py jarvis_cat/camfx_assets.py jarvis_cat/vcam.py jarvis_cat/camfx_wire.py jarvis_cat/tests/__init__.py jarvis_cat/tests/test_camfx.py install-camfx.ps1
+git commit -m "camfx: voice-armed temporary camera effects - endgame snap armour, finger-drawn region plate, own virtual cam"
+git push -u origin camfx
+
+Open the compare link GitHub prints and raise the PR into main.
+
+CHECK FIRST, from the repo root:
+python -m py_compile jarvis_cat\snap.py jarvis_cat\boxpen.py jarvis_cat\pose_track.py jarvis_cat\camfx.py jarvis_cat\camfx_triggers.py jarvis_cat\camfx_assets.py jarvis_cat\vcam.py jarvis_cat\camfx_wire.py
+python -m unittest jarvis_cat.tests.test_camfx -v
+
+UNDO AFTER PUSHING:
+git checkout main
+git branch -D camfx
+git push origin --delete camfx

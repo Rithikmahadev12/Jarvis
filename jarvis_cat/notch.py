@@ -164,7 +164,7 @@ DEFAULT_CONFIG = {
         "peek_ms": 1800,
         "autohide": True,
         "autohide_ms": 6000,
-        "tiles": ["face", "note", "clip", "media"],
+        "tiles": ["face", "camfx", "note", "clip", "media"],
     }
 }
 

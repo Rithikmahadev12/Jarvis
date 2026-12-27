@@ -1,0 +1,15 @@
+{
+  "name": "_skeleton",
+  "title": "Skeleton template",
+  "description": "Copy this folder, rename it, and change the layers. It is kept out of the palette by its leading underscore.",
+  "duration": 2.0,
+  "end_state": "restore",
+  "hold": 0.4,
+  "triggers": {"snap": 1},
+  "layers": [
+    {"type": "shader", "name": "vignette", "strength": [0.0, 0.5], "at": [0.0, 1.2]},
+    {"type": "mask", "mode": "remove", "amount": [0.0, 1.0], "at": [0.2, 1.2]},
+    {"type": "particles", "emitter": "dust", "origin": "feet", "speed": 200, "spread": 90, "at": [0.25, 1.6]},
+    {"type": "text", "text": "your words", "x": 0.0, "y": -0.32, "size": 34, "color": [255, 255, 255], "alpha": [0.0, 1.0], "at": [0.1, 1.4]}
+  ]
+}

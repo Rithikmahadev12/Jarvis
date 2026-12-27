@@ -29,5 +29,5 @@ dependencies = [
 jarvis-cat = "jarvis_cat.app:main"
 
 [tool.setuptools]
-packages = ["jarvis_cat"]
+packages = ["jarvis_cat", "jarvis_cat.camfx"]
 # vendor/ is used from the source folder; the exe copies it as files.

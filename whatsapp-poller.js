@@ -463,6 +463,14 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
     }
   }
 
+  // An allow/deny for a Skydive prompt the app is waiting on.
+  if (role === "owner" && text) {
+    try {
+      const answered = require("./skydive-ask-routes").handleReply(text);
+      if (answered) return answered;
+    } catch (e) { /* route not mounted */ }
+  }
+
   // â”€â”€ 1. EARN REPLY INTERCEPTION â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (text) {
     const earnReply = await EarnReport.processEarnReply(account, text);

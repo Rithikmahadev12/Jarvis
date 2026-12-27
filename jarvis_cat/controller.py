@@ -20,6 +20,7 @@ from . import __version__, actions, config, guard, hands, ideas, jobs, notch, no
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
+from .camfx.glue import CamfxMixin
 from .coach import Coach
 from .overlay import OverlayManager
 from .pet import PetWindow
@@ -100,7 +101,7 @@ class Bridge(QObject):
     notch_task = Signal(str, str)
 
 
-class Controller(QObject):
+class Controller(CamfxMixin, QObject):
     def __init__(self, app: QApplication, cfg: dict) -> None:
         super().__init__()
         self.app, self.cfg = app, cfg
@@ -180,6 +181,7 @@ class Controller(QObject):
         self.watch_timer = QTimer(self)
         self.watch_timer.timeout.connect(self._watch)
 
+        self._camfx_init()
         self.notch = notch_host.NotchHost(str(config.repo_root() or config.code_dir()))
         self.textbar = textbar.TextBarHost(str(config.repo_root() or config.code_dir()),
                                            on_submit=self._textbar_submit)
@@ -877,6 +879,11 @@ class Controller(QObject):
             self.bar.hide()
             self.start_conversation()
             return
+        if self.voice_camfx(text):
+            self.voice_turn = spoken or self.session.active
+            self.bar.hide()
+            self.turn_over()
+            return
         if self._handle_pilot(text, spoken):
             return
         if self.pending_idea and time.time() - self.pending_at < 900 and not text.startswith("@"):
@@ -1387,6 +1394,9 @@ class Controller(QObject):
         if wants_cat:
             self.show_cat()
         if not text:
+            self.turn_over()
+            return
+        if self.voice_camfx(text):
             self.turn_over()
             return
         if self._voice_skydive(text, talking):

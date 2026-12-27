@@ -1,0 +1,17 @@
+{
+  "name": "thermal_hunt",
+  "title": "Thermal hunt",
+  "description": "Predator vision: the world goes cold, you go hot, and the edges glow.",
+  "duration": 2.8,
+  "end_state": "restore",
+  "hold": 0.3,
+  "triggers": {"snap": 1},
+  "layers": [
+    {"type": "shader", "name": "thermal", "strength": [0.0, 1.0], "at": [0.0, 0.5]},
+    {"type": "mask", "mode": "glow", "amount": [0.0, 1.0], "at": [0.3, 0.9]},
+    {"type": "particles", "emitter": "ember", "origin": "full", "speed": 90, "spread": 300, "at": [0.4, 2.2]},
+    {"type": "text", "text": "TARGET LOCKED", "x": 0.0, "y": 0.36, "size": 30, "color": [255, 190, 90], "alpha": [0.0, 0.9], "at": [0.8, 2.2]},
+    {"type": "shader", "name": "glitch", "strength": [0.0, 0.35], "at": [1.6, 1.8]},
+    {"type": "shader", "name": "thermal", "strength": [1.0, 0.0], "at": [2.1, 2.8]}
+  ]
+}

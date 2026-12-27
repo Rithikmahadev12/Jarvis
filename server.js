@@ -328,6 +328,8 @@ require("./bland-brain-routes").mount(app);
 //    Set WHATSAPP_OWNER_API_KEY in .env to enable.
 // ═══════════════════════════════════════════════════════════════
 WhatsAppRoutes.mount(app);
+try { require("./skydive-ask-routes").mount(app); }
+catch (e) { console.warn("[SKYDIVE-ASK] mount skipped:", e.message); }
 // Let WhatsApp use the exact same tool executor as the web app (timers, weather, email, earn, ...).
 require("./whatsapp-tools").setExecutor(executeAssistantTool);
 

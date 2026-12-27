@@ -1,0 +1,17 @@
+{
+  "name": "balloon_float",
+  "title": "Balloon float",
+  "description": "Bubbles, a lift, and you shrink away upward like a balloon on a string.",
+  "duration": 3.6,
+  "end_state": "restore",
+  "hold": 0.5,
+  "triggers": {"snap": 1},
+  "layers": [
+    {"type": "particles", "emitter": "bubble", "origin": "full", "speed": 70, "spread": 300, "at": [0.0, 3.0], "additive": false},
+    {"type": "mask", "mode": "shrink", "amount": [0.0, 0.62], "at": [0.4, 2.2], "ease": "in"},
+    {"type": "particles", "emitter": "confetti", "origin": "center", "speed": 180, "spread": 160, "at": [1.4, 2.6], "additive": false},
+    {"type": "text", "text": "up, up", "x": 0.0, "y": -0.3, "size": 38, "color": [255, 245, 255], "alpha": [0.0, 0.9], "at": [0.6, 2.4]},
+    {"type": "mask", "mode": "reveal", "amount": [0.0, 1.0], "at": [2.4, 3.2]},
+    {"type": "particles", "emitter": "bubble", "origin": "random", "speed": 40, "spread": 200, "at": [2.6, 3.6], "additive": false}
+  ]
+}

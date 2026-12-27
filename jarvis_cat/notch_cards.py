@@ -60,6 +60,7 @@ TILE_LABELS = {
     "clip": "Clips",
     "media": "Now playing",
     "drop": "Drop a file",
+    "camfx": "Camera FX",
 }
 
 

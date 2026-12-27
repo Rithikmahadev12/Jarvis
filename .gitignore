@@ -1,3 +1,11 @@
 
 # OpenPixel published by tools/openpixel/build.ps1
 openpixel-out/
+node_modules/
+__pycache__/
+*.pyc
+$Recycle.Bin/
+dist/
+build/
+release/
+*.bak

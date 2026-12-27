@@ -1,0 +1,20 @@
+{
+  "name": "glitch_teleport",
+  "title": "Glitch teleport",
+  "description": "Digitises, jumps sideways in a burst of noise, and reassembles.",
+  "duration": 1.5,
+  "end_state": "restore",
+  "hold": 0.3,
+  "triggers": {"snap": 1},
+  "layers": [
+    {"type": "shader", "name": "glitch", "strength": [0.0, 0.9], "at": [0.0, 0.3]},
+    {"type": "shader", "name": "pixelate", "strength": [0.0, 0.7], "at": [0.0, 0.3]},
+    {"type": "particles", "emitter": "spark", "origin": "center", "speed": 420, "spread": 260, "at": [0.05, 0.6]},
+    {"type": "flash", "color": [120, 220, 255], "strength": [0.0, 0.85], "at": [0.28, 0.38]},
+    {"type": "mask", "mode": "shrink", "amount": [0.0, 0.55], "at": [0.15, 0.4]},
+    {"type": "shader", "name": "rgb_split", "strength": [0.9, 0.0], "at": [0.4, 1.1], "region": "full"},
+    {"type": "mask", "mode": "reveal", "amount": [0.0, 1.0], "at": [0.45, 0.95]},
+    {"type": "particles", "emitter": "spark", "origin": "random", "speed": 200, "spread": 300, "at": [0.5, 1.2]},
+    {"type": "shader", "name": "glitch", "strength": [0.6, 0.0], "at": [0.6, 1.2]}
+  ]
+}

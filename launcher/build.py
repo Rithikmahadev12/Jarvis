@@ -64,6 +64,7 @@ args = ["launcher/jarvis_launcher.py", "--name", "Jarvis", "--noconsole", "--noc
         "--exclude-module", "jarvis_cat",
         "--add-data", f"jarvis_cat{os.pathsep}seed/jarvis_cat",
         "--add-data", f"config.json{os.pathsep}seed",
+        "--add-data", f"effects{os.pathsep}seed/effects",
         "--collect-all", "openwakeword", "--collect-all", "onnxruntime",
         "--collect-all", "sounddevice", "--collect-all", "soundfile", "--collect-all", "certifi"]
 

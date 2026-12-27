@@ -1,0 +1,29 @@
+{
+  "name": "endgame_snap",
+  "title": "Endgame snap",
+  "description": "Suit clamps on, the stones charge, the snap goes white, and you come apart as dust.",
+  "duration": 3.9,
+  "end_state": "stay",
+  "hold": 1.2,
+  "triggers": {"snap": 1},
+  "layers": [
+    {"type": "shader", "name": "vignette", "strength": [0.0, 0.4], "at": [0.0, 0.6]},
+    {"type": "image", "asset": "art/suit.png", "anchor": "feet", "mask": "person", "scale": [0.62, 1.0], "alpha": [0.0, 0.95], "at": [0.05, 0.6], "blend": "over", "ease": "out"},
+    {"type": "particles", "emitter": "spark", "origin": "full", "speed": 140, "spread": 220, "at": [0.1, 0.55]},
+    {"type": "sound", "asset": "sfx/suit.wav", "gain": 0.7, "at": [0.05, 0.4]},
+    {"type": "image", "asset": "art/helmet.png", "anchor": "head", "mask": "person", "scale": [0.34, 0.2], "alpha": [0.0, 1.0], "at": [0.5, 0.8], "ease": "out"},
+    {"type": "flash", "color": [190, 220, 255], "strength": [0.0, 0.25], "at": [0.62, 0.7]},
+    {"type": "image", "asset": "art/gauntlet.png", "anchor": "hand", "mask": "hand", "scale": 0.26, "alpha": [0.0, 1.0], "at": [0.75, 1.0]},
+    {"type": "particles", "emitter": "spark", "origin": "hand", "speed": 300, "spread": 40, "at": [0.9, 1.2]},
+    {"type": "sound", "asset": "sfx/stones.wav", "gain": 0.8, "at": [0.85, 1.2]},
+    {"type": "flash", "color": [255, 244, 220], "strength": [0.0, 0.95], "at": [1.2, 1.3]},
+    {"type": "flash", "color": [255, 244, 220], "strength": [0.95, 0.0], "at": [1.3, 1.6]},
+    {"type": "shader", "name": "glitch", "strength": [0.0, 0.55], "at": [1.45, 1.85]},
+    {"type": "mask", "mode": "glow", "amount": [0.0, 1.0], "at": [1.4, 1.9]},
+    {"type": "mask", "mode": "remove", "amount": [0.0, 1.0], "at": [1.55, 2.7]},
+    {"type": "sound", "asset": "sfx/dust.wav", "gain": 0.85, "at": [1.5, 2.4]},
+    {"type": "particles", "emitter": "dust", "origin": "feet", "speed": 240, "spread": 120, "at": [1.6, 3.0]},
+    {"type": "particles", "emitter": "ember", "origin": "feet", "speed": 170, "spread": 90, "at": [1.8, 3.2]},
+    {"type": "shader", "name": "vignette", "strength": [0.5, 0.15], "at": [2.6, 3.8]}
+  ]
+}
