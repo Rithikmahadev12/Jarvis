@@ -53,5 +53,15 @@ def test_waits_for_a_viewer_then_sends_rgba():
     assert sink.send(frame)
     head = np.frombuffer(k.buf, np.int32, 8)
     assert list(head[1:]) == [8, 4, 8, 0, 1, 1, 1000]
-    assert list(np.frombuffer(k.buf, np.uint8, 4, vcam.HEADER)) == [10, 20, 30, 255]
+    assert list(np.frombuffer(k.buf, np.uint8, 4, vcam.HEADER + 3 * 8 * 4)) == [10, 20, 30, 255]
     assert k.signalled == [b"UnityCapture_Sent"]
+
+
+def test_panel_gets_live_frames():
+    from jarvis_cat.camfx.engine import Engine
+    engine = Engine((64, 36), vcam.FakeSink(64, 36))
+    seen = []
+    engine.on_preview = seen.append
+    engine.route = "live"
+    engine.frame(np.zeros((36, 64, 3), np.uint8))
+    assert len(seen) == 1 and engine.sink.frames == 1

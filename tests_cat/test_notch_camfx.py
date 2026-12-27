@@ -32,3 +32,12 @@ def test_chat_is_left_alone(text):
     me = fake()
     assert Controller._notch_camfx(me, text) == ""
     assert not me.sent
+
+
+def test_hiding_the_cat_leaves_the_notch_up():
+    from unittest.mock import MagicMock
+    me = MagicMock()
+    me.cfg = {}
+    Controller.hide_cat(me)
+    me.pet.dismiss.assert_called_once()
+    me.notch.dismiss.assert_not_called()

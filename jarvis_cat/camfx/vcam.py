@@ -107,7 +107,7 @@ class UnityCapture:
                 return False
             h, w = rgb.shape[:2]
             rgba = np.full((h, w, 4), 255, np.uint8)
-            rgba[..., :3] = rgb
+            rgba[..., :3] = rgb[::-1]          # DirectShow wants the bottom row first
             max_size = ctypes.c_uint32.from_address(self._view).value
             if rgba.nbytes > max_size:
                 self.problem = "frame is too large for the camera filter"

@@ -106,6 +106,8 @@ class Engine:
             if self.on_preview:
                 self.on_preview(frame)
             return
+        if self.on_preview:
+            self.on_preview(frame)              # the panel shows live video too
         if self.route == "live" and self.sink.send(frame):
             self.stats["sent"] += 1
 

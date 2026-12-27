@@ -556,7 +556,7 @@ class Controller(CamfxMixin, QObject):
     def _sleep_ghost(self) -> None:
         if (self.ghost and self.pet.isVisible() and not self._waiting and not self.session.active and not self.current
                 and not self.bar.isVisible() and not self.speaker.speaking):
-            self.hide_cat(keep_notch=True)
+            self.hide_cat()
 
     def _boot_server(self) -> None:
         ok, msg = self.server.ensure_running()
@@ -669,9 +669,8 @@ class Controller(CamfxMixin, QObject):
         self.bubble.hide()
         self.schedule_quip()
 
-    def hide_cat(self, keep_notch: bool = False) -> None:
-        if not keep_notch:
-            self.notch.dismiss()
+    def hide_cat(self) -> None:
+        """Put the cat away. The notch stays: it has its own on/off switch."""
         self.session.end("hidden")
         for w in (self.bar, self.card, self.bubble):
             w.hide()

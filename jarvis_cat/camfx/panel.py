@@ -129,7 +129,7 @@ class Palette(QWidget):
         elif state == "live":
             self.meta.setText(f"{info.get('effect', 'an effect')} is live · {info.get('budget', 1)} snap left")
         else:
-            self.meta.setText("camera effects off")
+            self.meta.setText("effects off · your plain camera is still on until you press stop")
 
     def place(self) -> None:
         screen = self.screen().availableGeometry() if self.screen() else None
