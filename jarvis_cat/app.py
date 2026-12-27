@@ -16,6 +16,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--now", action="store_true", help="show the cat immediately instead of waiting for claps")
     ap.add_argument("--no-mic", action="store_true", help="skip the microphone (use with --now)")
     ap.add_argument("--no-server", action="store_true", help="do not start the Jarvis server myself")
+    ap.add_argument("--no-bridge", action="store_true", help="do not open the terminal agent door")
     ap.add_argument("--url", help="Jarvis server URL, default http://localhost:3000")
     ap.add_argument("--sensitivity", type=float, help="clap sensitivity, 1.0 default, higher is easier")
     ap.add_argument("--mic-device", help="sounddevice index or name")
@@ -35,6 +36,8 @@ def main(argv: Optional[list] = None) -> int:
         cfg["server_url"] = args.url.rstrip("/")
     if args.no_server:
         cfg["spawn_server"] = False
+    if args.no_bridge:
+        cfg["bridge"] = False
     if args.sensitivity:
         cfg["claps"]["sensitivity"] = args.sensitivity
     if args.mic_device is not None:

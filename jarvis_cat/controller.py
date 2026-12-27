@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import base64
 import os
 import random
 import re
 import threading
 import time
+import uuid
 from typing import Optional
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, Signal
@@ -22,6 +24,7 @@ from .coach import Coach
 from .overlay import OverlayManager
 from .pet import PetWindow
 from .ui import Bubble, Card, CommandBar
+from . import bridge as bridge_mod, wa_prompt
 from .watcher import ScreenWatcher
 
 _LOOK = re.compile(
@@ -111,6 +114,9 @@ class Controller(QObject):
         self.pet.set_ghost(self.ghost)
         self.wake = None
         self.pilot = None            # screen control, loaded on first use
+        self.bridge_srv = None       # the terminal agent's door in
+        self._asks: dict = {}
+        self._shots = []
         self.sketch = None
         self.bar = CommandBar(self.title)
         self.ask_server = None        # the notch chat box posts here
@@ -207,6 +213,8 @@ class Controller(QObject):
     def start(self, show_now: bool, use_mic: bool) -> None:
         threading.Thread(target=self._boot_server, daemon=True).start()
         self.ask_server = notch_ask.start(self.answer_from_notch)
+        if self.cfg.get("bridge", True):
+            self._bridge_start()
         if self.ask_server:          # the island has to be running before anything can be typed in it
             threading.Thread(target=self.notch.wake, daemon=True).start()
         if use_mic:
@@ -246,6 +254,136 @@ class Controller(QObject):
         print("  stop    : hold the cat, or Ctrl+C here\n")
         if show_now or not self.listener:
             self.summon()
+
+    # ----- the terminal agent's door -------------------------------------
+    def _bridge_start(self) -> None:
+        """A loopback door so `bin\\jarvis` can ask, watch and hand Skydive a task."""
+        try:
+            self.bridge_srv = bridge_mod.BridgeServer(0)
+            port = self.bridge_srv.start()
+        except OSError as exc:
+            print(f"  bridge  : off ({exc})")
+            self.bridge_srv = None
+            return
+        self.bridge_srv.on_answer = self._bridge_answer
+        self.bridge_srv.on_stop = self._bridge_stop
+        self.bridge_srv.on_skydive = self._bridge_skydive
+        print(f"  bridge  : 127.0.0.1:{port} (bin\\jarvis connects here)")
+
+    def _bridge_answer(self, prompt_id: str, ok: bool) -> None:
+        settle = self._asks.get(prompt_id)
+        if settle:
+            settle(ok)
+
+    def _bridge_stop(self) -> None:
+        if self.pilot and self.pilot.busy:
+            self.pilot.stop()
+
+    def _ask_all(self, question: str, answer) -> None:
+        """One question, three places: the terminal line, the notch, WhatsApp.
+        The first answer settles it and the other two are cleared."""
+        prompt_id = uuid.uuid4().hex[:8]
+        done = {"v": False}
+        if self.bridge_srv:
+            self.bridge_srv.emit("ask", {"id": prompt_id, "question": question, "reason": ""})
+
+        def settle(ok: bool) -> None:
+            if done["v"]:
+                return
+            done["v"] = True
+            self._asks.pop(prompt_id, None)
+            wa_prompt.close(self.cfg, prompt_id)
+            if self.bridge_srv:
+                self.bridge_srv.emit("answer", {"id": prompt_id, "ok": bool(ok)})
+            panel = getattr(self, "_confirm_panel", None)
+            if panel:
+                panel.hide()
+            try:
+                if not answer.done():
+                    answer.set_result(bool(ok))
+            except Exception:
+                pass
+
+        self._asks[prompt_id] = settle
+        if wa_prompt.send(self.cfg, prompt_id, question, ""):
+            wa_prompt.watch(self.cfg, prompt_id, settle)
+        if getattr(self, "_notch_done", None) or not self.pet.isVisible():
+            if not getattr(self, "_confirm_panel", None):
+                self._confirm_panel = notch_confirm.NotchConfirm()
+            self._confirm_panel.ask(question, settle)
+            return
+        self.present({"title": "Allow this?", "body": question,
+                      "buttons": [("Cancel", lambda: (self.close_card(), settle(False)), "danger"),
+                                  ("Allow", lambda: (self.close_card(), settle(True)), "primary")]}, urgent=True)
+
+    def _bridge_skydive(self, goal: str, expect: str, sink) -> None:
+        """Run a screen task for the terminal, streaming its steps and a few shots."""
+        if self.pilot is None:
+            from .sketch import Sketch
+            self.pilot, self.sketch = pilot.Pilot(self.cfg), Sketch()
+            self.pilot.draw.connect(self.sketch.add)
+            self.pilot.say.connect(self._pilot_say)
+            self.pilot.finished.connect(self._pilot_done)
+            self.pilot.fallback.connect(self._pilot_fallback)
+            self.pilot.refused.connect(self._pilot_refused)
+        hands_cfg = self.cfg.get("hands") or {}
+        if hands_cfg.get("provider") in (None, "", "gemini-live"):
+            hands_cfg = pilot.pick_hands(hands_cfg)
+        self.pilot.cfg = hands_cfg
+        why = self.pilot.problem()
+        if why:
+            sink("done", {"summary": why, "shots": []})
+            return
+        text = goal + (f" (when done it should look like: {expect})" if expect else "")
+        seen, shots = [], []
+
+        def on_step(message: str) -> None:
+            if message and message not in seen[-3:]:
+                seen.append(message)
+                sink("step", {"text": message})
+            if len(seen) % 3 == 0:
+                shot = self._shot()
+                if shot:
+                    shots.append(shot)
+                    sink("shot", {"path": shot})
+
+        def on_done(summary: str) -> None:
+            shot = self._shot()
+            if shot:
+                shots.append(shot)
+                sink("shot", {"path": shot})
+            sink("done", {"summary": summary or "Done.", "shots": shots[-4:]})
+
+        self.pilot.say.connect(on_step)
+        self.pilot.finished.connect(on_done)
+        self._bridge_stop_hooks = (on_step, on_done)
+        try:
+            self.pilot.start(text, guide=False)
+        finally:
+            while self.pilot.busy:
+                time.sleep(0.3)
+                if self.shutting_down:
+                    break
+            try:
+                self.pilot.say.disconnect(on_step)
+                self.pilot.finished.disconnect(on_done)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _shot(self) -> str:
+        """A small screenshot for the transcript, or '' when it cannot be taken."""
+        try:
+            from PIL import ImageGrab
+            folder = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "JarvisApp" / "shots"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"skydive-{time.strftime('%H%M%S')}-{len(self._shots)}.png"
+            image = ImageGrab.grab()
+            image.thumbnail((1280, 800))
+            image.save(path)
+            self._shots.append(str(path))
+            return str(path)
+        except Exception:
+            return ""
 
     # ----- hands: see the screen, click, teach --------------------------
     def _handle_pilot(self, text: str, spoken: bool, force: str = "") -> bool:
@@ -353,19 +491,7 @@ class Controller(QObject):
             self.speaker.speak(text)
 
     def _pilot_confirm(self, question: str, answer) -> None:
-        def done(ok: bool) -> None:
-            if not answer.done():
-                answer.set_result(ok)
-
-        # from the notch, or with no cat out: a panel slides out beside the notch, and no cat
-        if getattr(self, "_notch_done", None) or not self.pet.isVisible():
-            if not getattr(self, "_confirm_panel", None):
-                self._confirm_panel = notch_confirm.NotchConfirm()
-            self._confirm_panel.ask(question, done)
-            return
-        self.present({"title": "Allow this?", "body": question,
-                      "buttons": [("Cancel", lambda: (self.close_card(), done(False)), "danger"),
-                                  ("Allow", lambda: (self.close_card(), done(True)), "primary")]}, urgent=True)
+        self._ask_all(question, answer)
 
     def _pilot_done(self, summary: str) -> None:
         from_notch = bool(getattr(self, "_notch_done", None))
@@ -1480,6 +1606,8 @@ class Controller(QObject):
             return
         self.shutting_down = True
         print("\n  powering down…")
+        if self.bridge_srv:
+            self.bridge_srv.shutdown()
         self.notch.stop()
         if self.ask_server:
             self.ask_server.shutdown()

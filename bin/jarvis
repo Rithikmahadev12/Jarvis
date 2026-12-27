@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Jarvis in this folder. ./bin/jarvis "task"  |  ./bin/jarvis
+cd "$(dirname "$0")/.." || exit 1
+exec "${PYTHON:-python3}" -m jarvis_cat.cli "$@"

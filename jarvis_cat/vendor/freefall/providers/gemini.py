@@ -205,3 +205,90 @@ class GeminiProvider:
 
 def create(model: str, config) -> GeminiProvider:
     return GeminiProvider(model, config.api_key("gemini"), config.base_url("gemini"))
+
+
+# --- function calls, for the terminal agent ------------------------------
+# The streaming path above yields text only; an agent needs a reply as data (a
+# function name and its arguments), so this path does not stream and hands back
+# parsed calls instead. It rotates models exactly like stream() does.
+
+def _tool_payload(messages: list[dict], tools: list[dict], max_tokens: int, thinking: dict | None) -> dict:
+    system = "\n\n".join(m.get("content") or "" for m in messages if m.get("role") == "system")
+    contents: list[dict] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "system":
+            continue
+        if role == "tool":
+            contents.append({"role": "user", "parts": [{"functionResponse": {
+                "name": m.get("name") or "tool", "response": {"result": m.get("content") or ""}}}]})
+        elif role == "assistant":
+            parts: list[dict] = []
+            if m.get("content"):
+                parts.append({"text": m["content"]})
+            for call in m.get("calls") or []:
+                parts.append({"functionCall": {"name": call.get("name"), "args": call.get("args") or {}}})
+            if parts:
+                contents.append({"role": "model", "parts": parts})
+        else:
+            contents.append({"role": "user", "parts": [{"text": m.get("content") or ""}]})
+    gen: dict = {"maxOutputTokens": max_tokens, "temperature": 0.2}
+    if thinking:
+        gen["thinkingConfig"] = dict(thinking)
+    payload: dict = {"contents": contents, "generationConfig": gen,
+                     "tools": [{"functionDeclarations": tools}],
+                     "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}}}
+    if system:
+        payload["systemInstruction"] = {"parts": [{"text": system}]}
+    return payload
+
+
+def _parse_tool_reply(data: dict) -> tuple[str, list[dict]]:
+    text, calls = [], []
+    for cand in data.get("candidates", []):
+        for part in (cand.get("content") or {}).get("parts", []):
+            if part.get("text"):
+                text.append(part["text"])
+            fn = part.get("functionCall")
+            if isinstance(fn, dict) and fn.get("name"):
+                args = fn.get("args")
+                calls.append({"name": str(fn["name"]), "args": args if isinstance(args, dict) else {}})
+    return "".join(text).strip(), calls
+
+
+async def tool_call(messages: list[dict], tools: list[dict], api_key: str, base_url: str,
+                    model: str | None = None, max_tokens: int = 2048) -> tuple[str, list[dict], str]:
+    """(text, calls, model that answered). Rotates models like stream() does."""
+    if not api_key:
+        raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
+    order = [model or POOL[0], *(m for m in POOL if m != (model or POOL[0]))]
+    waited, last = 0.0, None
+    async with httpx.AsyncClient(timeout=120) as http:
+        while True:
+            now = time.monotonic()
+            pick = next((m for m in order if _resting.get(m, 0) <= now), None)
+            if pick is None:
+                pause = max(min(_resting[m] for m in order) - now, 0.1)
+                if waited + pause > MAX_WAIT:
+                    raise last or ProviderError("every Gemini model is at its limit, try again later")
+                await asyncio.sleep(pause)
+                waited += pause
+                continue
+            payload = _tool_payload(messages, tools, max_tokens, default_thinking(pick))
+            try:
+                resp = await http.post(f"{base_url}/models/{pick}:generateContent",
+                                       headers={"x-goog-api-key": api_key, "content-type": "application/json"},
+                                       json=payload)
+                if resp.status_code >= 400:
+                    raise ProviderError(f"HTTP {resp.status_code} from {pick}: {redact_provider_text(resp.text)[:160]}")
+                text, calls = _parse_tool_reply(resp.json())
+                return text, calls, pick
+            except httpx.TransportError as exc:              # google didn't answer: ask another
+                last = exc
+                _resting[pick] = time.monotonic() + 30.0
+            except ProviderError as exc:
+                rest = _rest_for(pick, exc)
+                if rest is None:
+                    raise
+                last = exc
+                _resting[pick] = time.monotonic() + rest
