@@ -104,6 +104,18 @@ RETARGET_POLL_S = 0.05
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 
 
+def may_open_box(cmd: Command) -> bool:
+    """A line that can put a dialog, name box or menu on screen: typing right after it is blind."""
+    if cmd.verb in ("click", "double", "el_press"):
+        return True
+    if cmd.verb != "press":
+        return False
+    keys = set(cmd.args.get("keys") or ())
+    if keys & {"cmd", "f2"}:                                  # cmd is the Windows key
+        return True
+    return "control" in keys and bool(keys & {"n", "o", "s", "p", "t", "k"})
+
+
 def moves_focus(cmd: Command) -> bool:
     """A line after which keyboard focus may be somewhere else: the client's
     last focus report no longer counts until a newer one arrives."""
@@ -487,6 +499,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
+        self._must_look = self._blind = False
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
@@ -1291,6 +1304,26 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
+        # Never type into something not seen yet: after a click or a shortcut that opens things, the
+        # text waits for the next screenshot, and so does everything that leaned on it.
+        if (self._blind and (cmd.verb in MUTATING or cmd.verb == "done")) or (cmd.verb == "type" and self._must_look):
+            self._blind = self._refused_turn = True
+            self._not_run(cmd)
+            if assessment is not None:
+                assessment.cancel()
+            await self.gate.finalize(cmd, Verdict("deny", "look before typing"))
+            timing.dispatched_t = self.clock.now()
+            timing.extra["verdict"] = "deny"
+            shown = "type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written
+            self.confirmed.append(f"{shown} (not run: look at the screen first)")
+            if cmd.verb == "type":
+                self.feedback.append(
+                    "Your text was NOT typed yet: the line before it may have opened a box or dialog. "
+                    "Look at this screenshot, see what is asking for input, and only then type the right thing."
+                )
+            self.print(f"  WAITING {cmd.verb}: looking at the screen first")
+            self._finish_timing(timing)
+            return
         if cmd.verb in MUTATING and self._repeats(cmd):
             self._not_run(cmd)
             if assessment is not None:
@@ -1775,6 +1808,8 @@ class Brain:
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
                 await self._dispatch(cmd, timing, frame, assessment, plan)
+                if may_open_box(cmd) and timing.extra.get("verdict") != "deny":
+                    self._must_look = True
                 if self.killswitch.stopped or timing.extra.get("skipped"):
                     continue  # the lines left in the queue are skipped as interrupted
                 if cmd.verb in MUTATING and timing.extra.get("verdict") != "deny":
@@ -2297,6 +2332,7 @@ class Brain:
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
+            self._must_look = self._blind = False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
