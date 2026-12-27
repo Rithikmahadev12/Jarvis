@@ -9,6 +9,8 @@ Commands (spoken, after "hey jarvis"):
   snap / for the next three snaps
   make an effect where ... / use effect <name> / next effect
   go live / discard
+
+The recognition itself is in route.py; this file only dispatches it.
 """
 
 from __future__ import annotations
@@ -23,23 +25,10 @@ import numpy as np
 from PySide6.QtCore import QTimer
 
 from . import camera as camera_mod
-from . import generate, schema, session, vcam
+from . import generate, route, schema, session, triggers, vcam
 from .engine import Engine
 from .panel import Palette
 from .snap import SnapDetector
-
-NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-           "seven": 7, "eight": 8, "nine": 9, "ten": 10, "a": 1, "an": 1}
-
-_START = re.compile(r"\b(?:start|turn on|enable|open)\b.*\b(?:camera|cam)\s*(?:fx|effects)\b|\bstart effects\b", re.I)
-_STOP = re.compile(r"\b(?:stop|turn off|disable|end)\b.*\b(?:camera|cam)?\s*(?:fx|effects)\b|\beffects off\b", re.I)
-_SNAP = re.compile(r"^(?:snap|do a snap|snap now|snap please)[.!]?$|\bjarvis,? snap\b", re.I)
-_USES = re.compile(r"\bfor the next (\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an) snaps?\b", re.I)
-_MAKE = re.compile(r"\b(?:make|create|build|new)\b.*?\beffect\b(?:\s+(?:where|that|which|with|of)\b)?(.*)$", re.I)
-_USE = re.compile(r"\b(?:use|run|play|try|preview|pick)\b(?:\s+the)?(?:\s+effect)?\s+(.+?)(?:\s+effect)?[.!]?$", re.I)
-_NEXT = re.compile(r"\b(?:next|another|random)\b.*\beffect\b|^next$|^another$|^random effect$", re.I)
-_GO = re.compile(r"^(?:go live|live|looks good|use it|keep it|send it|that one|good)[.!]?$", re.I)
-_DISCARD = re.compile(r"^(?:discard|not that one|scrap it|throw it away)[.!]?$", re.I)
 
 
 class CamfxMixin:
@@ -57,54 +46,83 @@ class CamfxMixin:
     # ── voice ────────────────────────────────────────────────────────────────
 
     def voice_camfx(self, text: str) -> bool:
-        """Handle an effects command. True when it was one."""
+        """Handle an effects command. True when it was one.
+
+        A command is recognised whether or not the mode is already running, so a bare
+        "snap" starts the whole thing instead of falling through to the chat brain and
+        coming back as a website called snap.
+        """
         said = (text or "").strip()
         if not said:
             return False
-        if self._camfx is None and not (_START.search(said) or _MAKE.search(said)):
-            return False
-
-        match = _USES.search(said)
-        if match and self._camfx is not None:
-            word = match.group(1).lower()
-            count = int(word) if word.isdigit() else NUMBERS.get(word, 1)
-            self._camfx.set_budget(count)
-            self.say(f"{count} snaps", 2200)
-            self.speak(f"{count} snaps, then it goes off by itself.")
+        previewing = self._camfx is not None and self._camfx.state == session.PREVIEW
+        running = self._camfx is not None and self._camfx.state != session.OFF
+        cmd = route.read(said, previewing=previewing, running=running, known=self._camfx_known())
+        if cmd is not None:
+            self._camfx_command(cmd)
             return True
-        if _STOP.search(said) and not _START.search(said):
-            self.camfx_stop()
+        rule = triggers.parse_rule(said)
+        if rule is not None:
+            self._camfx_arm(rule)
             return True
-        if _SNAP.search(said):
-            self.camfx_snap()
-            return True
-        if _GO.match(said) and self._camfx is not None and self._camfx.state == session.PREVIEW:
-            self._camfx.go_live()
-            return True
-        if _DISCARD.match(said) and self._camfx is not None and self._camfx.state == session.PREVIEW:
-            self._camfx.discard()
-            self.speak("Dropped it.")
-            return True
-        if _MAKE.search(said):
-            what = _MAKE.search(said).group(1).strip(" .!")
-            if what:
-                self.camfx_make(what)
-                return True
-        if _NEXT.search(said):
-            self.camfx_next()
-            return True
-        match = _USE.search(said)
-        if match and self._camfx is not None:
-            self.camfx_use(match.group(1).strip(" .!"))
-            return True
-        if _START.search(said):
-            self.camfx_start()
+        low = said.lower()
+        if low.startswith(("if i ", "when i ", "whenever i ")):
+            self.speak(NO_RULE[0] if "snap" in low else NO_RULE[1])
             return True
         return False
 
+    def _camfx_known(self) -> tuple:
+        """Effect folder names on disk, so "use iron man" is not mistaken for chatter."""
+        if self._camfx is not None:
+            return tuple(name for name, _ in self._camfx.catalog())
+        try:
+            base = self._camfx_root() / "effects"
+            return tuple(p.name for p in base.iterdir() if p.is_dir() and not p.name.startswith(("_", ".")))
+        except Exception:
+            return ()
+
+    def _camfx_command(self, cmd: route.Command) -> None:
+        if cmd.kind == route.START:
+            self.camfx_start()
+        elif cmd.kind == route.STOP:
+            self.camfx_stop()
+        elif cmd.kind == route.SNAP:
+            self.camfx_snap()
+        elif cmd.kind == route.USES:
+            self.camfx_uses(cmd.count)
+        elif cmd.kind == route.MAKE:
+            self.camfx_make(cmd.value)
+        elif cmd.kind == route.USE:
+            self.camfx_use(cmd.value)
+        elif cmd.kind == route.NEXT:
+            self.camfx_next()
+        elif cmd.kind == route.GO and self._camfx is not None:
+            self._camfx.go_live()
+        elif cmd.kind == route.DISCARD and self._camfx is not None:
+            self._camfx.discard()
+            self.speak("Dropped it.")
+
+    def _camfx_arm(self, rule) -> None:
+        if self._camfx is None and not self.camfx_start():
+            return
+        if self._camfx is None:
+            return
+        self._camfx.engine.store.arm(rule)
+        self._camfx_say_status()
+
+    def _camfx_say_status(self) -> None:
+        if self._camfx is None:
+            return
+        self.say(self._camfx.engine.status(), 4000)
+
     # ── start and stop ───────────────────────────────────────────────────────
 
-    def camfx_start(self, effect: str | None = None, uses: int = 1) -> bool:
+    def camfx_start(self, effect: str | None = None, uses: int = 1, snap_now: bool = False) -> bool:
+        if self._camfx is not None:                      # already built: just re-arm it
+            if not self._camfx.start(effect, uses):
+                return False
+            self._camfx_arm_timer(snap_now)
+            return True
         if vcam.installed():
             sink = vcam.make(camera_mod.W, camera_mod.H)
             if not sink.open():
@@ -136,10 +154,7 @@ class CamfxMixin:
         if not self._camfx.start(effect, uses):
             self.camfx_stop()
             return False
-        self._camfx_plate_timer = QTimer(self)
-        self._camfx_plate_timer.setSingleShot(True)
-        self._camfx_plate_timer.timeout.connect(lambda: self._camfx and self._camfx.armed())
-        self._camfx_plate_timer.start(1300)
+        self._camfx_arm_timer(snap_now)
         self._camfx_poll = QTimer(self)
         self._camfx_poll.timeout.connect(self._camfx_tick)
         self._camfx_poll.start(120)
@@ -161,8 +176,40 @@ class CamfxMixin:
             self._camfx_panel.hide()
         self.speak("Effects camera off.")
 
+    def _camfx_arm_timer(self, snap_now: bool = False) -> None:
+        """Give the clean plate a moment to be taken, then open the trigger."""
+        if self._camfx_plate_timer is None:
+            self._camfx_plate_timer = QTimer(self)
+            self._camfx_plate_timer.setSingleShot(True)
+        else:
+            try:
+                self._camfx_plate_timer.timeout.disconnect()
+            except Exception:
+                pass
+
+        def ready() -> None:
+            if self._camfx is None:
+                return
+            self._camfx.armed()
+            if snap_now:
+                self.camfx_snap()
+
+        self._camfx_plate_timer.timeout.connect(ready)
+        self._camfx_plate_timer.start(1300)
+
+    def camfx_uses(self, count: int) -> None:
+        count = max(1, int(count))
+        if self._camfx is None or self._camfx.state == session.OFF:
+            if self.camfx_start(uses=count):
+                self.speak(f"{count} snaps, then it goes off by itself.")
+            return
+        self._camfx.set_budget(count)
+        self.say(f"{count} snaps", 2200)
+        self.speak(f"{count} snaps, then it goes off by itself.")
+
     def camfx_snap(self) -> None:
-        if self._camfx is None:
+        if self._camfx is None or self._camfx.state == session.OFF:
+            self.camfx_start(snap_now=True)
             return
         if self._camfx.snap():
             self.say("snap", 900)
@@ -242,7 +289,7 @@ class CamfxMixin:
 
     def _camfx_on_snap(self) -> None:
         session_ref = self._camfx
-        if session_ref is not None and session_ref.state in (session.READY, session.LIVE):
+        if session_ref is not None and session_ref.state in (session.OFF, session.READY, session.LIVE):
             QTimer.singleShot(0, self.camfx_snap)       # the mic thread is not the GUI thread
 
     def _camfx_sound(self, path, gain: float = 0.8) -> None:

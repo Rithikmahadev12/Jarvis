@@ -15,7 +15,9 @@ empty for a second, then:
 
 - "use effect endgame snap" (or click it) - it previews on the panel, Teams still sees you
 - "go live" to keep it, "discard" to drop it
-- "snap" fires it, "for the next two snaps" arms two, "stop camera effects" ends the mode
+- "snap" fires it, "for the next two snaps" arms two, "stop camera effects" ends the mode.
+  A bare "hey jarvis, snap" starts the mode on the Endgame snap even from cold, and the
+  next snap after a finished run starts it again
 - "make an effect where I melt into a puddle" - Jarvis writes it, previews it, and you keep or drop it
 
 ## If the snap does not fire

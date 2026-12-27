@@ -17,6 +17,7 @@ from . import schema
 
 OFF, ARMING, READY, PREVIEW, LIVE, RUNNING = "off", "arming", "ready", "preview", "live", "running"
 UNLIMITED = 0
+DEFAULT_EFFECT = "endgame_snap"          # what a bare snap falls back to
 
 
 class Session:
@@ -88,7 +89,8 @@ class Session:
         if not getattr(self.engine.sink, "ok", False):
             self.speak("The virtual camera isn't running.")
             return False
-        self.current = spec
+        if spec is not None:                 # re-arming with no name keeps the last effect
+            self.current = spec
         self.budget = uses if uses and uses > 0 else 1
         self.used = 0
         self.engine.capture_plate()
@@ -167,12 +169,21 @@ class Session:
                   duration=spec.duration, hold=spec.hold)
         return True
 
-    def _first(self) -> schema.EffectSpec | None:
+    def default_name(self) -> str | None:
+        """What a bare snap uses: whatever is current, else the Endgame snap, else anything."""
+        if self.current is not None:
+            return self.current.name
+        if (self.root / "effects" / DEFAULT_EFFECT).is_dir():
+            return DEFAULT_EFFECT
         catalog = self.catalog()
-        if not catalog:
+        return catalog[0][0] if catalog else None
+
+    def _first(self) -> schema.EffectSpec | None:
+        name = self.default_name()
+        if not name:
             return None
         try:
-            return schema.load(self.root / "effects" / catalog[0][0])
+            return schema.load(self.root / "effects" / name)
         except schema.SpecError:
             return None
 
