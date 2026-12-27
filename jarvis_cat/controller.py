@@ -20,6 +20,7 @@ from . import __version__, actions, config, guard, hands, ideas, jobs, notch, no
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
+from .camfx import route as camfx_route, session as camfx_session
 from .camfx.glue import CamfxMixin
 from .coach import Coach
 from .overlay import OverlayManager
@@ -761,6 +762,9 @@ class Controller(CamfxMixin, QObject):
             if self.pilot:
                 self.pilot.stop()
             return
+        if mode == "camfx":                     # camera effects need the Qt thread
+            self.voice_camfx(text)
+            return
         try:
             self._handle_pilot(text, False, force="guide" if mode == "guide" else "act")
         except Exception as exc:
@@ -774,6 +778,17 @@ class Controller(CamfxMixin, QObject):
             self._notch_done, self._notch_result = None, message
             done.set()
 
+    def _notch_camfx(self, text: str) -> str:
+        """Camera-effects commands typed in the island stay on this PC, never the server."""
+        said = wake_phrase(text)[1]
+        running = self._camfx is not None
+        previewing = running and self._camfx.state == camfx_session.PREVIEW
+        cmd = camfx_route.read(said, previewing=previewing, running=running, known=self._camfx_known())
+        if cmd is None or (cmd.kind == camfx_route.STOP and not running):
+            return ""                           # a bare "stop" with effects off is just chat
+        self.bridge.notch_task.emit(said, "camfx")
+        return "On it: camera effects."
+
     def answer_from_notch(self, text: str, mode: str = "") -> str:
         """Runs on the listener's thread: answer what was typed in the notch, and read it out."""
         if mode == "stop":
@@ -781,6 +796,8 @@ class Controller(CamfxMixin, QObject):
             return "Stopping."
         if not text:
             return ""
+        if mode != "guide" and (reply := self._notch_camfx(text)):
+            return reply
         job = quick.plan(text) if mode != "guide" else None        # easy ones skip the screen and the model
         if job and (reply := job()):
             self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))

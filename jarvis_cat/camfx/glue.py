@@ -25,7 +25,11 @@ import numpy as np
 from PySide6.QtCore import QTimer
 
 from . import camera as camera_mod
-from . import generate, route, schema, session, triggers, vcam
+from . import generate, route, schema, session, vcam
+try:
+    from . import triggers
+except ImportError:                     # the repo only has the flat copy
+    from .. import camfx_triggers as triggers
 from .engine import Engine
 from .panel import Palette
 from .snap import SnapDetector
