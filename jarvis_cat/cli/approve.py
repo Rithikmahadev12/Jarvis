@@ -52,8 +52,6 @@ class Approver:
         from . import tools
         if name in tools.READ_ONLY:
             return "auto"
-        if self.open is not None or name not in WRITE_TOOLS and name != "skydive":
-            pass
         important = self.important(name, args)
         if important or not self.answered:
             if self.yolo and not important and name in WRITE_TOOLS:

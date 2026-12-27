@@ -66,9 +66,17 @@ class Session:
         return out
 
     def history(self, limit: int = 40) -> list[dict]:
-        """The turns to replay: user, assistant and the tool results that shaped them."""
-        keep = [r for r in self.records() if r.get("kind") in ("msg", "tool")]
-        return keep[-limit:]
+        """The turns to replay, already shaped as chat messages."""
+        out: list[dict] = []
+        for rec in self.records():
+            if rec.get("kind") == "msg":
+                out.append({"role": rec.get("role") or "user", "content": rec.get("text") or ""})
+            elif rec.get("kind") == "tool":
+                out.append({"role": "tool", "name": rec.get("name") or "", "content": rec.get("result") or ""})
+        keep = out[-limit:]
+        while keep and keep[0].get("role") == "tool":
+            keep.pop(0)
+        return keep
 
     def _trim_since_resume(self) -> None:
         self.write({"kind": "resume", "at": time.time()})

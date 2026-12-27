@@ -67,15 +67,22 @@ class Outside(RuntimeError):
 class Tools:
     def __init__(self, root: str) -> None:
         self.root = Path(root).resolve()
+        self.outside_ok: set[str] = set()
 
     # --- paths ----------------------------------------------------------
     def resolve(self, raw: str) -> Path:
         path = Path(os.path.expandvars(os.path.expanduser(str(raw or "."))))
         path = path if path.is_absolute() else self.root / path
         path = path.resolve()
-        if self.root not in path.parents and path != self.root:
+        if self.root not in path.parents and path != self.root and str(path) not in self.outside_ok:
             raise Outside(str(path))
         return path
+
+    def allow_outside(self, raw: str) -> str:
+        """Remember a path the user allowed, and hand back its full form."""
+        path = Path(os.path.expandvars(os.path.expanduser(str(raw)))).resolve()
+        self.outside_ok.add(str(path))
+        return str(path)
 
     def rel(self, path: Path) -> str:
         try:

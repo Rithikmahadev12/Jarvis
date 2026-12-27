@@ -49,8 +49,7 @@ class Console:
         if self.plan_mode:
             render.out(render.blue("plan mode: reading only"))
         self.session.turn("user", text)
-        history = [{"role": m["role"], "content": m["text"]}
-                   for m in self.session.history(60) if m.get("kind") == "msg"][-30:]
+        history = self.session.history(60)[-30:]
         code = 0
         for _round in range(agent_mod.MAX_ROUNDS):
             if self.current is None or self.current.stop.is_set():

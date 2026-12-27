@@ -21,8 +21,10 @@ from .. import bridge as bridge_mod
 class FakeUI:
     def __init__(self) -> None:
         self.lines: list[str] = []
+        self.asks = 0
 
     def ask_line(self, question: str, reason: str = "") -> None:
+        self.asks += 1
         self.lines.append(question)
 
     def out(self, text: str = "") -> None:
@@ -53,12 +55,13 @@ class UIAware(FakeUI):
         self.asked: list[tuple[str, str]] = []
 
 
-class ScriptedApprover(approve.Approver):
+class ScriptedApprover(approve.Plan):
     """Approve/deny without waiting on a real user."""
 
-    def __init__(self, task, answers=None, yolo=False) -> None:
+    def __init__(self, task, answers=None, yolo=False, planning=False) -> None:
         self.ui = FakeUI()
         super().__init__(task, self.ui, None, yolo)
+        self.planning = planning
         self.script = list(answers or [])
         self.asked: list[tuple[str, str]] = []
 
@@ -136,7 +139,7 @@ class DiffTests(Base):
 
     def test_replace_all(self) -> None:
         path = self.write("a.py", "x = 1\nx = 1\n")
-        ag = agent_mod.Agent("edit", self.root, ScriptedApprover("t"), FakeModel([]), None)
+        ag = agent_mod.Agent("edit", self.root, ScriptedApprover("t", [True]), FakeModel([]), None)
         ag.run_tool("edit_file", {"path": "a.py", "old": "x = 1", "new": "x = 2", "replace_all": True})
         self.assertEqual(path.read_text(encoding="utf-8"), "x = 2\nx = 2\n")
 
@@ -215,7 +218,7 @@ class PolicyTests(Base):
 
     def test_plan_mode_holds_writes(self) -> None:
         self.write("a.py", "x\n")
-        ap = approve.Plan("t", FakeUI(), None)
+        ap = ScriptedApprover("t", [True], planning=True)
         ag = agent_mod.Agent("t", self.root, ap, FakeModel([]), None)
         out = ag.run_tool("write_file", {"path": "a.py", "content": "y\n"})
         self.assertTrue(out.startswith("failed"))
@@ -308,7 +311,7 @@ class FanOutTests(unittest.TestCase):
         ap.hub = Hub()
         self.assertTrue(ap.ask("write a.py", "part of this task"))
         self.assertEqual(seen["dismissed"], (seen["id"], True))
-        self.assertEqual(len(self.ui.ask_line.__self__.lines), 1)   # terminal saw it once
+        self.assertEqual(self.ui.asks, 1)                          # terminal saw it once
         self.assertFalse(ap.answer_here(False))                    # nothing open any more
 
     def test_terminal_answer_resolves(self) -> None:

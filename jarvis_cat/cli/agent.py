@@ -87,7 +87,7 @@ class Agent:
             if not self.approver.ask(f"{name}: {exc}", "outside the start folder"):
                 return False
             self._outside_allowed = True
-            args["path"] = str(exc).split(": ", 1)[-1]
+            args["path"] = self.tools.allow_outside(str(exc).split(": ", 1)[-1])
             try:
                 if name == "write_file":
                     _t, preview, _e = self.tools.preview_write(args["path"], args.get("content", ""))
@@ -97,8 +97,11 @@ class Agent:
             except (ValueError, tools_mod.Outside) as exc2:
                 self._pending_error = str(exc2)
                 return False
+            policy = "auto"          # the outside allow covers this write
         if preview:
             render.diff_block(preview)
+        if policy == "auto":
+            return True
         question = self._describe(name, args) or name
         reason = "important" if self.approver.important(name, args) else "part of this task"
         return self.approver.ask(f"{name}: {question}", reason)
