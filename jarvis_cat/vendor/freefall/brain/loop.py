@@ -501,7 +501,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
-        self._must_look = self._blind = False
+        self._held_back = self._must_look = self._blind = False
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
@@ -1810,7 +1810,8 @@ class Brain:
                 if self._hold is not None:
                     await self._hold.wait()  # an overlapped step_done may still end the task
                 await self._dispatch(cmd, timing, frame, assessment, plan)
-                if may_open_box(cmd) and timing.extra.get("verdict") != "deny":
+                clicked_again = self._held_back and cmd.verb in ("click", "double", "el_press")
+                if may_open_box(cmd) and not clicked_again and timing.extra.get("verdict") != "deny":
                     self._must_look = True
                 if self.killswitch.stopped or timing.extra.get("skipped"):
                     continue  # the lines left in the queue are skipped as interrupted
@@ -2334,7 +2335,8 @@ class Brain:
                 early = asyncio.create_task(self._early_done())
             self._turn_mutated = False
             self._inspected = self._showed = self._refused_turn = False
-            self._must_look = self._blind = False
+            # text held back last turn: the screen has been seen now, so a click into a box no longer holds it
+            self._held_back, self._must_look, self._blind = self._blind, False, False
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()

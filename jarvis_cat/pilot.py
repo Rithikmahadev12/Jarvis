@@ -164,19 +164,14 @@ class Sink:
         return await self.inner.execute(cmd, frame)
 
 
-# One Allow covers these for the rest of the task: they come from the screen being hard to read, not
-# from the step doing harm. Sending, deleting, paying, closing and risky-looking targets always ask.
-ROUTINE_REASONS = ("the focused element is", "multiline text presses Return", "no usable risk score")
+# One Allow covers the whole task, sending included. These still ask every time: they lose things or cost money.
+ALWAYS_ASK = ("deletes:", "quits or closes:", "opens Run or locks", "starts another agent")
+_COSTLY = re.compile(r"\b(delete|remove|erase|format|uninstall|pay|payment|buy|purchase|order|checkout|"
+                     r"transfer|password|shut ?down|restart)\b", re.I)
 
 
-def is_routine(task: str, reason: str) -> bool:
-    if VENDOR not in sys.path:
-        sys.path.insert(0, VENDOR)
-    from freefall.decide.local import risky
-    # a message can't be taken back: never cover Return in those tasks with an earlier Allow
-    messaging = re.search(r"\b(text|message|msg|dm|send|reply|email|mail|post|chat|tell)\b", task, re.I)
-    return (reason.startswith(ROUTINE_REASONS) and "Return may send" not in reason
-            and not messaging and not risky(task))
+def is_routine(task: str, reason: str, line: str = "") -> bool:
+    return not reason.startswith(ALWAYS_ASK) and not _COSTLY.search(f"{task}\n{reason}\n{line}")
 
 
 class Pilot(QObject):
@@ -247,11 +242,11 @@ class Pilot(QObject):
             self.finished.emit(summary)
 
     async def _ask(self, cmd, verdict) -> bool:
-        routine = is_routine(self._task, verdict.reason)
+        routine = is_routine(self._task, verdict.reason, cmd.raw)
         if routine and self._approved:
             print(f"  hands   : already allowed for this task: {cmd.verb} ({verdict.reason[:60]})")
             return True
-        note = "\nAllow covers small steps like this for the whole task." if routine else ""
+        note = "\nAllow covers the whole task, sending too." if routine else ""
         answer: concurrent.futures.Future = concurrent.futures.Future()
         self._asking = True
         try:

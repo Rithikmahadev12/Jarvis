@@ -79,6 +79,8 @@ How to work:
 - Before acting, picture what will appear next: a name box, a Save dialog, a menu, a confirmation. Look for it and answer what it actually asks. A box asking for a file name gets a file name, never the code.
 - In VS Code, make a new file with ctrl+n (an empty untitled tab), type the code there, press ctrl+s, look for the save box, then type a file name such as hello.py and press return. "New File..." asks for a NAME first.
 - If you made a file or tab with the wrong name, close and remove the one you made, then carry on. One mistake is no reason to stop.
+- A short name means the contact whose name starts with it: "rudran" is Rudran Saravana. If exactly one person matches, use them. If more than one does, stop and ask which.
+- To message someone: open their chat, check the name at the top, click the message box ONCE, look, then type the message and press return. If the box already has the cursor, type without clicking again.
 - Before done, check that the result really is on screen and that nothing you opened by mistake is still open. Never claim something worked that you have not seen.
 {draw_in_app}
 - Never send, delete, buy, post or submit anything the user did not clearly ask for.
