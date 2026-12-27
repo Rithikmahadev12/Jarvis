@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+
+import httpx
 from typing import AsyncIterator, Sequence
 
 from ..redact import redact_provider_text
@@ -144,6 +146,12 @@ class GeminiProvider:
                     yield text
                 _strikes.pop(model, None)
                 return
+            except httpx.TransportError as exc:          # Google didn't answer in time: ask another
+                if yielded:
+                    raise
+                last = exc
+                _resting[model] = time.monotonic() + 30.0
+                print(f"  skydive : {model} did not answer ({type(exc).__name__}), trying another")
             except ProviderError as exc:
                 rest = None if yielded else _rest_for(model, exc)
                 if rest is None:

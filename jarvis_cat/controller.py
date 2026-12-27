@@ -43,6 +43,10 @@ def look_command(text: str) -> Optional[bool]:
 _WAKE_PREFIX = re.compile(r"^\s*(?:(?:hey|hay|ok|okay)[,.!\s]+)?jarvis\b[,.!?\s]*", re.I)
 _CAT_CALL = re.compile(r"^(?:the\s+)?(?:cat|kat)(?:\s*$|\s*[,.!?]+\s*)", re.I)
 
+_SKYDIVE_CALL = re.compile(r"^(?:(?:use|open|start|go to|switch to)\s+)?sky[\s-]?div(?:e|er|ing)\b[,.!?:\s]*", re.I)
+_SKYDIVE_STOP = re.compile(r"^(?:stop|cancel|exit|quit|close|leave)(?:\s+(?:it|that|sky[\s-]?dive))?[.!\s]*$", re.I)
+SKYDIVE_LISTEN_S = 30.0       # how long the next thing you say still goes to Skydive
+
 
 def wake_phrase(text: str) -> tuple:
     """(wants the cat, what is left to answer) from something said out loud."""
@@ -365,6 +369,8 @@ class Controller(QObject):
 
     def _pilot_done(self, summary: str) -> None:
         from_notch = bool(getattr(self, "_notch_done", None))
+        if getattr(self, "_skydive_until", 0.0):     # talking to Skydive: keep listening after it reports
+            self._skydive_until = time.monotonic() + SKYDIVE_LISTEN_S
         self._notch_finish(summary or "Done.")
         if not summary:
             self.turn_over()
@@ -1202,9 +1208,18 @@ class Controller(QObject):
                 self.speak(why)
             self.turn_over()
             return
+        talking = time.monotonic() < getattr(self, "_skydive_until", 0.0)
+        if talking or (self.pilot and self.pilot.busy):
+            if _SKYDIVE_STOP.match(wake_phrase(text)[1]):
+                self._skydive_until = 0.0
+                if self.pilot and self.pilot.busy:
+                    self.pilot.stop()
+                self.turn_over()
+                return
         if self.session.active:
             kind = voice.stop_kind(text)
             if kind == "end":
+                self._skydive_until = 0.0
                 self.session.end("done")
                 self.speaker.speak(f"Okay {self.title}, I'll be here.")
                 return
@@ -1213,7 +1228,7 @@ class Controller(QObject):
                 self.turn_over()
                 return
         if (self._stt_handsfree and not re.search(r"\bj[ae]rv[ie]s\b", text, re.I)
-                and time.monotonic() >= getattr(self, "_named_until", 0.0)):
+                and time.monotonic() >= getattr(self, "_named_until", 0.0) and not talking):
             self.turn_over()                    # not said to Jarvis: no reply, no thinking
             return
         wants_cat, text = wake_phrase(text)
@@ -1224,7 +1239,27 @@ class Controller(QObject):
         if not text:
             self.turn_over()
             return
+        if self._voice_skydive(text, talking):
+            return
         self.submit(text, spoken=True)
+
+    def _voice_skydive(self, text: str, talking: bool) -> bool:
+        """"Skydive" by voice: what follows it, or the next thing said, is a task for Skydive."""
+        called = _SKYDIVE_CALL.match(text)
+        if not called and not talking:
+            return False
+        task = text[called.end():].strip() if called else text
+        self._skydive_until = time.monotonic() + SKYDIVE_LISTEN_S
+        if not task:
+            self.voice_turn = True
+            self.speak("Skydive here. What should I do?")
+            return True
+        if self.pilot and self.pilot.busy:        # chatter while it works is not a new task
+            self.turn_over()
+            return True
+        self._handle_pilot(task, True, force="act")
+        self.turn_over()
+        return True
 
     # ----- hands-free conversation --------------------------------------
     def _utterance(self, wav: bytes) -> None:
