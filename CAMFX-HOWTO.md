@@ -35,3 +35,15 @@ the window in the call. The panel still drives everything.
 
 Each effect is effects/<name>/effect.yaml, plain JSON, layered top to bottom. Copy
 effects/_skeleton to start one by hand. Nothing in an effect is Python.
+
+## Where the phrases work
+
+All three places, same rules:
+
+- said aloud after "hey jarvis"
+- typed in the island (Chat / Skydive / Show me tabs) — the island checks with
+  `route.is_command` before the chat brain sees it, returns "On it." and hands the
+  work to the Qt thread
+- typed in the text bar
+
+Nothing about camera effects goes through Skydive.
