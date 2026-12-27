@@ -455,11 +455,13 @@ class ModelRouteTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.env.stop()
 
-    def _fake(self, failing: dict[str, int] | None = None):
+    def _fake(self, failing: dict[str, int] | None = None, bad_keys: tuple[str, ...] = ()):
         failing = failing or {}
 
         def post(url, key, payload, header="authorization"):
             self.seen.append(url)
+            if key in bad_keys:
+                raise self.mod.ModelError("HTTP 401: API key not valid", 401)
             for tier, status in failing.items():
                 if tier in url:
                     raise self.mod.ModelError(f"HTTP {status}: nope", status)
@@ -473,15 +475,43 @@ class ModelRouteTests(unittest.TestCase):
         self.assertEqual((text, calls, error), ("ok", [], ""))
         self.assertIn("inferway.ai", self.seen[0])
 
-    def test_dead_gemini_key_is_latched_once(self) -> None:
-        model = self.mod.Model()
-        model._post = self._fake({"inferway": 429, "nvidia": 400, "gemini": 401})
-        model.ask([{"role": "user", "content": "hi"}], [])
+    def _stub_gemini(self, model):
+        """The vendor call needs httpx, which this box has not got."""
+        def fake(messages, specs, key):
+            data = model._post("https://generativelanguage.googleapis.com/v1beta/x", key, {})
+            return data["choices"][0]["message"]["content"], []
+        model._gemini = fake
+
+    def _only_one_gemini_key(self) -> None:
+        """A checkout .env carries numbered keys of its own; the test sets its own."""
+        for slot in ("", "2", "3", "4", "5", "6", "7", "8", "9"):
+            for env in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+                os.environ.pop(env + slot, None)
+        os.environ["GEMINI_API_KEY"] = "g-1"
+
+    def test_rejected_key_is_burnt_and_the_tier_with_it(self) -> None:
+        model = self.mod.Model("gemini")
+        self._only_one_gemini_key()
+        model._post = self._fake({"inferway": 429, "nvidia": 429}, bad_keys=("g-1",))
+        self._stub_gemini(model)
+        model.ask([{"role": "user", "content": "hi"}], [])   # g-1 dies, nvidia answers
+        self.assertIn("g-1", model.dead_keys)
         self.assertIn("gemini", model.dead)
         self.assertFalse(model.vision())
         before = len(self.seen)
         model.ask([{"role": "user", "content": "again"}], [])
-        self.assertEqual(len(self.seen), before + 1)  # inferway only, gemini skipped
+        self.assertFalse(any("generativelanguage" in u for u in self.seen[before:]))
+
+    def test_a_second_gemini_key_takes_over_from_a_dead_one(self) -> None:
+        self._only_one_gemini_key()
+        os.environ["GEMINI_API_KEY2"] = "g-2"
+        model = self.mod.Model("gemini")
+        model._post = self._fake({"inferway": 429, "nvidia": 429}, bad_keys=("g-1",))
+        self._stub_gemini(model)
+        text, _calls, error = model.ask([{"role": "user", "content": "hi"}], [])
+        self.assertEqual((text, error), ("ok", ""))
+        self.assertNotIn("gemini", model.dead)
+        self.assertTrue(model.vision())                      # g-2 is still good
 
     def test_falls_through_to_nvidia_when_inferway_is_out(self) -> None:
         model = self.mod.Model()
