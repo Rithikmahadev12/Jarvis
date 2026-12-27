@@ -16,7 +16,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, Qt, QTimer, 
 from PySide6.QtGui import QCursor, QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication, QMenu
 
-from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_ask, notch_confirm, notch_host, sysinfo, textbar, voice
+from . import __version__, actions, config, guard, hands, ideas, jobs, notch, notch_ask, notch_confirm, notch_host, quick, sysinfo, textbar, voice
 from . import coach as coachmod, widgetspec
 from .brain import ApprovalStream, JarvisClient, ServerManager
 from .clap import ClapListener  # noqa: F401  (kept for callers that import it from here)
@@ -779,6 +779,10 @@ class Controller(QObject):
             return "Stopping."
         if not text:
             return ""
+        job = quick.plan(text) if mode != "guide" else None        # easy ones skip the screen and the model
+        if job and (reply := job()):
+            self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))
+            return reply
         mail = actions.parse_action(text) if mode != "guide" else None
         if mail and mail.kind == "email":
             ok, reply = actions.run(mail)
@@ -827,7 +831,27 @@ class Controller(QObject):
         self.reposition()
         self.bar.activate()
 
+    def _quick(self, text: str, spoken: bool) -> bool:
+        """An easy request done straight away, off the Qt thread. Falls back to Skydive if it can't."""
+        job = quick.plan(text)
+        if not job:
+            return False
+        self.voice_turn = spoken or self.session.active
+        self.bar.hide()
+
+        def work() -> None:
+            reply = job()
+            if reply:
+                self.bridge.say_aloud.emit(voice.spoken_version(reply, self.vcfg["max_spoken_chars"]))
+            else:
+                self.bridge.notch_task.emit(text, "skydive")
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
     def submit(self, text: str, spoken: bool = False) -> None:
+        if self._quick(text, spoken):
+            return
         notch_on = notch.parse_command(text)
         if notch_on is not None:
             self.voice_turn = spoken or self.session.active
@@ -1383,8 +1407,9 @@ class Controller(QObject):
         if self.pilot and self.pilot.busy:        # chatter while it works is not a new task
             self.turn_over()
             return True
-        self._handle_pilot(task, True, force="act")
-        self.turn_over()
+        if not self._quick(task, True):
+            self._handle_pilot(task, True, force="act")
+            self.turn_over()
         return True
 
     # ----- hands-free conversation --------------------------------------

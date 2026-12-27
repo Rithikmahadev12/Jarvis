@@ -111,6 +111,8 @@ def may_open_box(cmd: Command) -> bool:
     if cmd.verb != "press":
         return False
     keys = set(cmd.args.get("keys") or ())
+    if keys == {"cmd"}:                      # the Start search box: typing into it is safe
+        return False
     if keys & {"cmd", "f2"}:                                  # cmd is the Windows key
         return True
     return "control" in keys and bool(keys & {"n", "o", "s", "p", "t", "k"})

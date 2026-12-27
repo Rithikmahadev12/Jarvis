@@ -34,14 +34,13 @@ REFUSED = "\x00refused:"
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
 NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 GEMINI_FAST = "gemini:gemini-3.5-flash-lite"
-GEMINI_SMART = "gemini:gemini-3.8-flash"       # drives the screen; Lite takes over when it is full
 
 
 def pick_hands(cfg: dict) -> dict:
     """Gemini first (it rotates its own models), then Gemini Live, then NVIDIA when there is a key for it."""
     load_env()
     # the quick safety check stays on Lite, so it does not eat the smart model's small allowance
-    cfg = {"decider": f"structured:{GEMINI_FAST}", **cfg, "provider": GEMINI_SMART, "fallback_provider": f"gemini-live:{DEFAULT_LIVE_MODEL}"}
+    cfg = {"decider": f"structured:{GEMINI_FAST}", **cfg, "provider": GEMINI_FAST, "fallback_provider": f"gemini-live:{DEFAULT_LIVE_MODEL}"}
     cfg.pop("last_resort_provider", None)
     key = os.environ.get("NVIDIA_API_KEY")
     if key:

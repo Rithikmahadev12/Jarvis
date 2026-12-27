@@ -70,12 +70,13 @@ def _drop_thinking_for_retry(payload: dict, exc: ProviderError) -> bool:
 
 
 # Each model has its own free limit, so when one is full the next takes the same request.
-# Smartest first; Gemma is last because it allows few tokens a minute.
+# Fastest first; Gemma is last because it allows few tokens a minute.
 POOL = (
-    "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview",
     "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite",
+    "gemini-3-flash-preview", "gemini-3.6-flash", "gemini-3.8-flash",
     "gemma-4-31b-it", "gemma-4-26b-a4b-it",
 )
+FIRST_WORD_S = 20.0                  # a model silent this long is passed over
 MAX_WAIT = 65.0                      # a per-minute limit has cleared by then
 _resting: dict[str, float] = {}      # model -> when it may be tried again
 _strikes: dict[str, int] = {}        # model -> full replies in a row
@@ -141,12 +142,19 @@ class GeminiProvider:
             thinking = self.thinking if model == self.model else default_thinking(model)
             yielded = False
             try:
-                async for text in self._one(model, thinking, messages, images, max_tokens):
+                reply = self._one(model, thinking, messages, images, max_tokens)
+                try:
+                    first = await asyncio.wait_for(anext(reply), FIRST_WORD_S)
+                except StopAsyncIteration:
+                    first = None
+                if first is not None:
                     yielded = True
-                    yield text
+                    yield first
+                    async for text in reply:
+                        yield text
                 _strikes.pop(model, None)
                 return
-            except httpx.TransportError as exc:          # Google didn't answer in time: ask another
+            except (httpx.TransportError, TimeoutError) as exc:          # Google didn't answer in time: ask another
                 if yielded:
                     raise
                 last = exc
