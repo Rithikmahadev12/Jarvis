@@ -173,7 +173,10 @@ def is_routine(task: str, reason: str) -> bool:
     if VENDOR not in sys.path:
         sys.path.insert(0, VENDOR)
     from freefall.decide.local import risky
-    return reason.startswith(ROUTINE_REASONS) and not risky(task)
+    # a message can't be taken back: never cover Return in those tasks with an earlier Allow
+    messaging = re.search(r"\b(text|message|msg|dm|send|reply|email|mail|post|chat|tell)\b", task, re.I)
+    return (reason.startswith(ROUTINE_REASONS) and "Return may send" not in reason
+            and not messaging and not risky(task))
 
 
 class Pilot(QObject):
