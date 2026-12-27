@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# Jarvis in this folder. ./bin/jarvis "task"  |  ./bin/jarvis
-cd "$(dirname "$0")/.." || exit 1
+# Runs from wherever you stand; the folder you started in stays the agent's root.
+d=$(cd "$(dirname "$0")/.." && pwd)
+export PYTHONPATH="$d${PYTHONPATH:+:$PYTHONPATH}"
 exec "${PYTHON:-python3}" -m jarvis_cat.cli "$@"

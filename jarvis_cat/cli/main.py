@@ -34,6 +34,7 @@ class Console:
         self.session = session_mod.Session(None, os.getcwd())
         self.interrupts = 0
         self.leaving = False
+        self.warned = False
 
     # --- one task -------------------------------------------------------
     def task(self, text: str) -> int:
@@ -43,6 +44,10 @@ class Console:
         if why:
             render.out(render.red(why))
             return 2
+        if not self.hub.usable and not self.warned:
+            self.warned = True
+            render.out(render.yellow("  jarvis is not running: the notch and whatsapp get no prompts, skydive cannot start"))
+            render.out(render.yellow("  start jarvis from the tray, then run the task again"))
         cls = approve.Plan if self.plan_mode else approve.Approver
         self.approver = cls(text, render, self.hub if self.hub.usable else None, self.yolo)
         self.current = agent_mod.Agent(text, os.getcwd(), self.approver, self.model, self.session, self.hub)
