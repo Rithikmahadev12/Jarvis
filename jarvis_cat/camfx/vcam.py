@@ -1,9 +1,9 @@
 """The virtual camera: what Teams sees instead of your webcam.
 
-UnityCapture is a DirectShow filter that maps a named shared block and republishes
-it as a camera. The contract is a 32-byte header (width, height, stride, format,
-timestamp, then reserved) followed by RGB pixels, guarded by a mutex, with the
-Want and Sent events so frames are never torn.
+UnityCapture is a DirectShow filter that republishes a named shared block as a
+camera. The block is a 32-byte header (max size, width, height, stride, format,
+resize mode, mirror mode, timeout) followed by RGBA pixels, guarded by a mutex,
+with Want and Sent events.
 
 Windows only. FakeSink has the same interface over a dict, so the renderer and the
 tests run anywhere.
@@ -18,11 +18,13 @@ from ctypes import wintypes
 
 import numpy as np
 
-NAME = "UnityCapture"
 HEADER = 32
-FORMAT_RGB24 = 0
-PAGE_READWRITE = 0x04
-FILE_MAP_ALL_ACCESS = 0xF001F
+FORMAT_UINT8 = 0
+RESIZE_LINEAR = 1
+MIRROR_HORIZONTAL = 1          # our frames are selfie-mirrored; the call gets them unflipped
+SYNCHRONIZE = 0x00100000
+EVENT_MODIFY_STATE = 0x0002
+FILE_MAP_WRITE = 0x0002
 
 
 class FakeSink:
@@ -51,67 +53,79 @@ class FakeSink:
 
 
 class UnityCapture:
-    """Sender for the installed filter."""
+    """Sender for the installed filter. Names and layout follow its Source/shared.inl.
+
+    The camera app (Teams) creates most of the shared objects, so they only exist once
+    it has opened the camera. send() keeps connecting until then.
+    """
 
     name = "unitycapture"
 
-    def __init__(self, width: int = 1280, height: int = 720, fps: int = 30, block: str = NAME):
+    def __init__(self, width: int = 1280, height: int = 720, fps: int = 30, kernel=None):
         self.w, self.h, self.fps = width, height, fps
-        self.block = block
         self.frames = 0
         self.last = None
         self.closed = False
         self.ok = False
         self.problem = ""
-        self._k = ctypes.WinDLL("kernel32", use_last_error=True) if sys.platform == "win32" else None
-        self._map = self._view = self._mutex = self._want = self._sent = None
+        self._k = kernel or _kernel32()
+        self._mutex = self._want = self._sent = self._map = self._view = None
 
     def open(self) -> bool:
         if self._k is None:
             self.problem = "not Windows"
             return False
-        k = self._k
-        try:
-            size = HEADER + self.w * self.h * 3
-            k.CreateFileMappingW.restype = wintypes.HANDLE
-            self._map = k.CreateFileMappingW(wintypes.HANDLE(-1), None, PAGE_READWRITE, 0, size,
-                                             str(self.block).encode("utf-16-le"))
-            if not self._map:
-                self.problem = f"CreateFileMapping failed ({ctypes.get_last_error()})"
-                return False
-            k.MapViewOfFile.restype = ctypes.c_void_p
-            self._view = k.MapViewOfFile(self._map, FILE_MAP_ALL_ACCESS, 0, 0, size)
-            if not self._view:
-                self.problem = "MapViewOfFile failed"
-                return False
-            self._mutex = k.CreateMutexW(None, False, str(self.block + "_Mutex").encode("utf-16-le"))
-            self._want = k.CreateEventW(None, False, False, str(self.block + "_Want").encode("utf-16-le"))
-            self._sent = k.CreateEventW(None, False, False, str(self.block + "_Sent").encode("utf-16-le"))
-            ctypes.memmove(self._view, (wintypes.DWORD * 5)(self.w, self.h, self.w * 3, FORMAT_RGB24, 0), 20)
-            self.ok = True
+        self.ok = True
+        self._connect()                 # fine if nothing is watching yet
+        return True
+
+    def _connect(self) -> bool:
+        if self._view:
             return True
-        except Exception as exc:
-            self.problem = str(exc)
+        k = self._k
+        # order matters: each side creates some objects and opens the other's
+        self._mutex = self._mutex or k.OpenMutexA(SYNCHRONIZE, False, b"UnityCapture_Mutx")
+        if not self._mutex:
             return False
+        self._want = self._want or k.CreateEventA(None, False, False, b"UnityCapture_Want")
+        self._sent = self._sent or k.OpenEventA(EVENT_MODIFY_STATE, False, b"UnityCapture_Sent")
+        if not (self._want and self._sent):
+            return False
+        self._map = self._map or k.OpenFileMappingA(FILE_MAP_WRITE, False, b"UnityCapture_Data")
+        if not self._map:
+            return False
+        self._view = k.MapViewOfFile(self._map, FILE_MAP_WRITE, 0, 0, 0)
+        return bool(self._view)
 
     def send(self, rgb: np.ndarray) -> bool:
         if not self.ok or self.closed:
             return False
         k = self._k
         try:
-            if self._mutex:
-                k.WaitForSingleObject(self._mutex, 4)
+            if not self._connect():
+                self.problem = "no app has the camera open yet"
+                return False
+            h, w = rgb.shape[:2]
+            rgba = np.full((h, w, 4), 255, np.uint8)
+            rgba[..., :3] = rgb
+            max_size = ctypes.c_uint32.from_address(self._view).value
+            if rgba.nbytes > max_size:
+                self.problem = "frame is too large for the camera filter"
+                return False
+            if k.WaitForSingleObject(self._mutex, 100) not in (0, 0x80):
+                return False
             try:
-                buf = np.ascontiguousarray(rgb, dtype=np.uint8).reshape(-1)
-                ctypes.memmove(self._view + HEADER, buf.ctypes.data, buf.nbytes)
-                ctypes.memmove(self._view + 16, np.uint32(int(time.monotonic() * 1000) & 0xFFFFFFFF).tobytes(), 4)
+                # width, height, stride (pixels), format, resize, mirror, timeout ms
+                head = (ctypes.c_int32 * 7)(w, h, w, FORMAT_UINT8, RESIZE_LINEAR,
+                                            MIRROR_HORIZONTAL, 1000)
+                ctypes.memmove(self._view + 4, head, ctypes.sizeof(head))
+                ctypes.memmove(self._view + HEADER, rgba.ctypes.data, rgba.nbytes)
             finally:
-                if self._mutex:
-                    k.ReleaseMutex(self._mutex)
-            if self._sent:
-                k.SetEvent(self._sent)
+                k.ReleaseMutex(self._mutex)
+            k.SetEvent(self._sent)
             self.frames += 1
             self.last = rgb
+            self.problem = ""
             return True
         except Exception as exc:
             self.problem = str(exc)
@@ -128,7 +142,23 @@ class UnityCapture:
                 if handle:
                     self._k.CloseHandle(handle)
         finally:
-            self._view = self._map = None
+            self._mutex = self._want = self._sent = self._map = self._view = None
+
+
+def _kernel32():
+    if sys.platform != "win32":
+        return None
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    H, D, B, S, P = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.LPCSTR, ctypes.c_void_p
+    for name, res, args in (
+            ("OpenMutexA", H, [D, B, S]), ("CreateEventA", H, [P, B, B, S]),
+            ("OpenEventA", H, [D, B, S]), ("OpenFileMappingA", H, [D, B, S]),
+            ("MapViewOfFile", P, [H, D, D, D, ctypes.c_size_t]), ("UnmapViewOfFile", B, [P]),
+            ("WaitForSingleObject", D, [H, D]), ("ReleaseMutex", B, [H]),
+            ("SetEvent", B, [H]), ("CloseHandle", B, [H])):
+        fn = getattr(k, name)
+        fn.restype, fn.argtypes = res, args
+    return k
 
 
 def make(width: int = 1280, height: int = 720, prefer_fake: bool = False):
@@ -136,38 +166,6 @@ def make(width: int = 1280, height: int = 720, prefer_fake: bool = False):
     if sys.platform == "win32" and not prefer_fake:
         return UnityCapture(width, height)
     return FakeSink(width, height)
-
-
-class Receiver:
-    """Read the block back out, the way a test or a second process would."""
-
-    def __init__(self, width: int = 1280, height: int = 720, block: str = NAME):
-        self.w, self.h, self.block = width, height, block
-        self._k = ctypes.WinDLL("kernel32") if sys.platform == "win32" else None
-        self._map = self._view = None
-
-    def open(self) -> bool:
-        if self._k is None:
-            return False
-        self._k.OpenFileMappingW.restype = wintypes.HANDLE
-        self._map = self._k.OpenFileMappingW(FILE_MAP_ALL_ACCESS, False, str(self.block).encode("utf-16-le"))
-        if not self._map:
-            return False
-        self._k.MapViewOfFile.restype = ctypes.c_void_p
-        self._view = self._k.MapViewOfFile(self._map, FILE_MAP_ALL_ACCESS, 0, 0, HEADER + self.w * self.h * 3)
-        return bool(self._view)
-
-    def grab(self):
-        if not self._view:
-            return None
-        raw = ctypes.string_at(self._view + HEADER, self.w * self.h * 3)
-        return np.frombuffer(raw, np.uint8).reshape(self.h, self.w, 3)
-
-    def close(self) -> None:
-        if self._k and self._view:
-            self._k.UnmapViewOfFile(self._view)
-            self._k.CloseHandle(self._map)
-            self._view = self._map = None
 
 
 # UnityCapture registers one CLSID per architecture: the 64-bit filter's first

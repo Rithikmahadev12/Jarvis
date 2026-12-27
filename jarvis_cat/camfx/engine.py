@@ -91,6 +91,8 @@ class Engine:
                 if effect.remove is not None and effect.remove.max() > 0.004:
                     imgutil.alpha_over(out, behind(), effect.remove)
                 out = _apply_shrink(out, frame, person, effect.shrink, behind)
+            if self.route == "preview" and self.sink.send(frame):
+                self.stats["sent"] += 1             # the call keeps the plain camera
             self._deliver(out)
             self.stats["frames"] += 1
         except Exception as exc:

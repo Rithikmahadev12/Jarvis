@@ -156,7 +156,7 @@ def test_second_snap_waits_for_the_first_to_finish():
     assert ses.state == session.LIVE and ses.used == 1
 
 
-def test_preview_does_not_reach_the_camera_sink():
+def test_preview_effect_does_not_reach_the_camera_sink():
     clock = Clock()
     sink = vcam.FakeSink(64, 36)
     engine = Engine((64, 36), sink)
@@ -167,7 +167,8 @@ def test_preview_does_not_reach_the_camera_sink():
     ef = schema.load(EFFECTS / "vhs_horror")
     assert ses.preview(ef)
     engine.frame(camera.make_frame((64, 36), 0))
-    assert sink.frames == before                # preview goes to the panel only
+    assert sink.frames == before + 1          # the call keeps getting video...
+    assert np.array_equal(sink.last, camera.make_frame((64, 36), 0))  # ...without the effect
     assert ses.go_live()
     engine.frame(camera.make_frame((64, 36), 1))
     assert sink.frames > before
