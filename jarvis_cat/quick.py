@@ -67,14 +67,23 @@ def find_vscode() -> Optional[str]:
     return shutil.which("code")
 
 
+def works(python: str) -> bool:
+    """The Microsoft Store placeholder is on PATH too, so only a Python that really runs counts."""
+    try:
+        return subprocess.run([python, "-c", "print(1)"], capture_output=True, text=True, timeout=15,
+                              creationflags=_NO_WINDOW).stdout.strip() == "1"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def find_python() -> Optional[str]:
-    for name in ("py", "python", "python3"):
-        path = shutil.which(name)
-        if path and "WindowsApps" not in path:        # that one only opens the Microsoft Store
-            return path
-    local = os.environ.get("LOCALAPPDATA")            # installed, but left off PATH
-    found = sorted(Path(local).glob("Programs/Python/Python*/python.exe")) if local else []
-    return str(found[-1]) if found else None
+    found = [shutil.which(name) for name in ("py", "python", "python3")]
+    local = os.environ.get("LOCALAPPDATA")            # installed, but not on the PATH Jarvis started with
+    if local:
+        for pattern in ("Programs/Python/Python*/python.exe", "Python/pythoncore-*/python.exe",
+                        "Microsoft/WindowsApps/py.exe"):
+            found += [str(p) for p in sorted(Path(local).glob(pattern), reverse=True)]
+    return next((p for p in found if p and works(p)), None)
 
 
 def start_apps() -> list[dict]:
