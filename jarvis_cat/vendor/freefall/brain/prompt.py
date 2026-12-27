@@ -33,6 +33,7 @@ _MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
 _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
 - To open an app: press win, type its name, then END THE TURN and look. Press return only when the highlighted result is that exact app, installed. If it is a Microsoft Store result, a web search or a different app, do not press it. "vs code" is Visual Studio Code, a blue ribbon icon, not the Microsoft Store and not Visual Studio.
+- Apps are slow to appear: VS Code takes 3 to 5 seconds. After opening one, write wait 4000 and END THE TURN. If it is still not there, write wait 3000 and look again. Only after both, and with no splash screen, loading window or new taskbar icon for it, may you try opening it once more. Never launch it again just because it is not there yet. A second copy is fine only when the task really needs two.
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Windows key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
