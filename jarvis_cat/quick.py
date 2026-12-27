@@ -72,7 +72,9 @@ def find_python() -> Optional[str]:
         path = shutil.which(name)
         if path and "WindowsApps" not in path:        # that one only opens the Microsoft Store
             return path
-    return None
+    local = os.environ.get("LOCALAPPDATA")            # installed, but left off PATH
+    found = sorted(Path(local).glob("Programs/Python/Python*/python.exe")) if local else []
+    return str(found[-1]) if found else None
 
 
 def start_apps() -> list[dict]:
@@ -110,28 +112,33 @@ def open_app(name: str, act=None, apps: Callable[[], list] = start_apps) -> Opti
 
 def hello_world(folder: Optional[Path] = None) -> str:
     folder = folder or Path.home() / "JarvisScripts"
-    code_text = 'print("hello world")\n'
+    python = find_python()
+    # no Python: PowerShell is already on every Windows PC, so say hello with that instead
+    shell = None if python else (shutil.which("powershell") or shutil.which("pwsh"))
+    suffix, code_text = (".ps1", "Write-Output 'hello world'\n") if shell else (".py", 'print("hello world")\n')
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        path, n = folder / "hello.py", 1
+        path, n = folder / f"hello{suffix}", 1
         while path.exists() and path.read_text(errors="replace") != code_text:     # never overwrite yours
             n += 1
-            path = folder / f"hello_{n}.py"
+            path = folder / f"hello_{n}{suffix}"
         path.write_text(code_text)
         editor = find_vscode()
         if editor:
             subprocess.Popen([editor, str(path)], creationflags=_NO_WINDOW)
         where = f"{path.name} is in {folder}" + (" and open in VS Code" if editor else ". I couldn't find VS Code")
-        python = find_python()
-        if not python:
-            return f"{where}. It didn't run: Python isn't installed. Get it from python.org."
-        ran = subprocess.run([python, str(path)], capture_output=True, text=True, timeout=20,
-                             creationflags=_NO_WINDOW)
+        if not (python or shell):
+            return f"{where}. I found nothing on this PC to run it with."
+        # the line itself is passed to PowerShell, so its script policy doesn't get in the way
+        command = [python, str(path)] if python else [shell, "-NoProfile", "-Command", code_text.strip()]
+        ran = subprocess.run(command, capture_output=True, text=True, timeout=30, creationflags=_NO_WINDOW)
         if ran.returncode or ran.stdout.strip() != "hello world":
-            why = (ran.stderr.strip().splitlines() or [f"exit code {ran.returncode}"])[-1]
+            why = (ran.stderr.strip().splitlines() or [f"exit code {ran.returncode}"])[0]
             return f"{where}, but running it failed: {why}"
         if sys.platform == "win32":                  # a window that stays up, so you can see it
-            subprocess.Popen(["cmd", "/k", python, str(path)], creationflags=subprocess.CREATE_NEW_CONSOLE)
-        return f"Done. It printed hello world. {where}."
+            window = ["cmd", "/k", *command] if python else [shell, "-NoExit", *command[1:]]
+            subprocess.Popen(window, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        how = "" if python else " with PowerShell, since Python isn't installed"
+        return f"Done. It printed hello world{how}. {where}."
     except (OSError, subprocess.SubprocessError) as exc:
         return f"I couldn't finish hello world: {type(exc).__name__}: {exc}"
