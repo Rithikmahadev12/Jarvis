@@ -23,7 +23,7 @@ function message(rec) {
   lines.push('');
   lines.push((rec.targets || []).length
     ? 'It goes through the guards before anything ships — syntax, no dropped exports, boots clean, else it stops and main is untouched.'
-    : 'Nothing happens unless you say yes. On a yes I send you the full plan.');
+    : 'Nothing happens unless you say yes. On a yes I build it and send you the finished page.');
   lines.push('');
   lines.push(`"do ${rec.id}" goes ahead. "skip ${rec.id}" drops it and I'll think of another.`);
   return lines.join('\n');

@@ -55,13 +55,16 @@ async function run(id, { safeDeploy, send = null } = {}) {
   }
 
   if (!(rec.targets || []).length) {                // an AI idea: there is no code to ship
-    let report;
-    try { report = `📋 Plan for "${rec.title}"\n\n${await require('./brain').plan(rec)}`; }
-    catch (e) { report = `I couldn't write the plan for "${rec.title}": ${e.message}`; }
-    gate.finishIdea(id, 'shipped', 'plan only');
-    state.outcome(id, 'planned');
+    let report; let ok = true;
+    try {
+      const brain = require('./brain');
+      const url = brain.save(id, await brain.build(rec));
+      report = `✅ Built "${rec.title}". It's finished, nothing for you to add:\n${url}`;
+    } catch (e) { ok = false; report = `I couldn't build "${rec.title}": ${e.message}`; }
+    gate.finishIdea(id, ok ? 'shipped' : 'failed', report);
+    state.outcome(id, ok ? 'built' : 'failed', report);
     if (send) { try { await send(report); } catch { /* loss is not fatal */ } }
-    return { ok: true, results: [], report };
+    return { ok, results: [], report };
   }
 
   const deploy = safeDeploy || require('../safe-deploy');
