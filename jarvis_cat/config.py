@@ -16,7 +16,7 @@ PROBE_TIMEOUT = 2.0
 
 # The Render service this repo really runs on. jarvis.config.json names it too;
 # this is the last resort when neither the .env nor the repo is beside the exe.
-KNOWN_HOSTS = ("https://jarvis-6tig.onrender.com",)
+KNOWN_HOSTS = ("https://jarvis-unyz.onrender.com",)
 
 DEFAULTS: dict = {
     "server_url": "http://localhost:3000",

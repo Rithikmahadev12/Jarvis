@@ -197,7 +197,7 @@ def candidates(cfg: dict) -> list:
         url = str(url or "").strip().rstrip("/")
         if url and url not in out:
             out.append(url)
-    for url in [remote_url(), "https://jarvis-6tig.onrender.com"]:
+    for url in [remote_url(), "https://jarvis-unyz.onrender.com"]:
         url = str(url or "").strip().rstrip("/")
         if url and url not in out:
             out.append(url)
