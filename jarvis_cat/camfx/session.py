@@ -201,6 +201,7 @@ class Session:
         if self.budget != UNLIMITED and self.used >= self.budget:
             self.stop("done")
         else:
+            self.engine.route = "live"      # unload() idles the engine; keep the video going
             self._set(LIVE, effect=self.current.name if self.current else None,
                       used=self.used, budget=self.budget)
 

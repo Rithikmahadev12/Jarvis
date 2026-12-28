@@ -26,6 +26,11 @@ class Camera:
         self._cap = None
         self._thread: threading.Thread | None = None
         self.frames = 0
+        self.mode, self._bad = 0, 0
+
+    # ways of opening the same webcam, tried in turn: (backend, ask for size and rate)
+    MODES = (("CAP_DSHOW", True), ("CAP_DSHOW", False), ("CAP_MSMF", False))
+    BLACK = 4.0                         # mean pixel value below this is a black frame
 
     def open(self) -> bool:
         try:
@@ -33,19 +38,40 @@ class Camera:
         except ImportError:
             self.problem = "opencv is not installed"
             return False
-        cap = cv2.VideoCapture(self.index, cv2.CAP_DSHOW)
+        self._cv2 = cv2
+        return any(self._open_mode(m) for m in range(len(self.MODES)))
+
+    def _open_mode(self, mode: int) -> bool:
+        cv2 = self._cv2
+        backend, tuned = self.MODES[mode]
+        cap = cv2.VideoCapture(self.index, getattr(cv2, backend))
         if not cap.isOpened():
             cap.release()
-            cap = cv2.VideoCapture(self.index)
-        if not cap.isOpened():
             self.problem = "no camera on that index"
             return False
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
-        cap.set(cv2.CAP_PROP_FPS, self.fps)
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        self._cap = cap
+        if tuned:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.size[0])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.size[1])
+            cap.set(cv2.CAP_PROP_FPS, self.fps)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self._cap, self.mode = cap, mode
+        print(f"  camfx   : camera {self.index} opened ({backend}{', 720p' if tuned else ''})")
         return True
+
+    def _watch(self, ok: bool, bgr) -> None:
+        """About two seconds of black or no frames: reopen the webcam the next way."""
+        if ok and bgr[::16, ::16].mean() >= self.BLACK:
+            self._bad = 0
+            return
+        self._bad += 1
+        if self._bad < 2 * self.fps:
+            return
+        self._bad = 0
+        print("  camfx   : the webcam is only giving black or nothing")
+        self._cap.release()
+        for step in range(1, len(self.MODES) + 1):
+            if self._open_mode((self.mode + step) % len(self.MODES)):
+                return
 
     def start(self) -> None:
         if self.running:
@@ -59,6 +85,7 @@ class Camera:
         due = time.monotonic()
         while self.running:
             ok, bgr = self._cap.read()
+            self._watch(ok, bgr)
             if not ok:
                 self.problem = "the camera stopped answering"
                 time.sleep(0.05)
