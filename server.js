@@ -5985,6 +5985,10 @@ async function boot() {
   await WalletSetup.restoreKeys(); // decrypt wallet keys back from Supabase
 
   bootstrapOwnerAccount();
+  // re-point config at the stored wallet. never creates one here.
+  if (process.env.SOLANA_SECRET_KEY || Persistence.encryptionReady()) {
+    await require("./solana-key").load().catch((e) => console.error("[SOLANA-KEY] could not load the wallet:", e.message));
+  }
   Improve.ensureDirs();
 
   // ── Auto-generate a Solana wallet on first boot, if one isn't

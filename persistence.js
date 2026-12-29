@@ -508,7 +508,21 @@ async function restoreSecrets(destDir) {
   return n;
 }
 
+// strict versions for the wallet key: errors are thrown, never swallowed
+async function putSealed(name, plainBuffer) {
+  if (!encryptionReady()) throw new Error("Encrypted storage isn't set up (B2_* and WALLET_ENCRYPTION_SECRET).");
+  await client().send(new PutObjectCommand({ Bucket: BUCKET, Key: `${KEYS_PREFIX}/${name}`, Body: _encrypt(plainBuffer), ContentType: "application/octet-stream" }));
+}
+async function getSealed(name) {
+  if (!encryptionReady()) throw new Error("Encrypted storage isn't set up (B2_* and WALLET_ENCRYPTION_SECRET).");
+  let res;
+  try { res = await client().send(new GetObjectCommand({ Bucket: BUCKET, Key: `${KEYS_PREFIX}/${name}` })); }
+  catch (e) { if (e.name === "NoSuchKey") return null; throw e; }
+  return _decrypt(await streamToBuffer(res.Body));
+}
+
 module.exports = {
+  putSealed, getSealed,
   pullAll, pullOnly, diagnose, flush, startAutoSync, isConfigured,
   getJSON, putJSON, deleteRemote, listKeys,
   putSecret, restoreSecrets, encryptionReady,

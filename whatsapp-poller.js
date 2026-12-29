@@ -428,6 +428,12 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
   // "yes a3f9" / "no a3f9" / "yes all" answer the preview messages the
   // revamp-build Action sends. Returns null when it isn't one, so every
   // other flow (Earn approvals, normal chat) is untouched.
+  // wallet commands go first, so they never reach history or a model.
+  if (role === "owner" && text) {
+    const wallet = await require("./solana-key").handleCommand(text, (m) => Sender.sendText(apiKey, m, replyTo));
+    if (wallet) return wallet;
+  }
+
   if (role === "owner" && text) {
     // Security alerts win: "lock ab12" / "change ab12", and a bare password
     // line while we are mid-change. Its own word set, so nothing else fires.

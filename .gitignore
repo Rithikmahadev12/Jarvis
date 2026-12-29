@@ -9,3 +9,10 @@ dist/
 build/
 release/
 *.bak
+
+# secrets
+.env
+.env.*
+wallet.json
+wallet-keys/
+data/solana.json

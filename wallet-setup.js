@@ -282,6 +282,7 @@ async function ensureUserWallet(userKey) {
 // retrievable the same way as any other account's key — see
 // getPrivateKey() below.
 async function regenerateOwnerWallet(userKey) {
+  if (require("./solana-key").current()) return { error: 'This wallet is managed by solana-key.js. Send "wallet rotate" on WhatsApp instead.' };
   const blocked = durabilityBlocker();
   if (blocked) return { error: blocked };
   const key = String(userKey || "owner").toLowerCase().trim();
@@ -343,6 +344,12 @@ function getPrivateKey(userKey) {
   const SolanaWallet = require("./solana-wallet");
   const key = String(userKey || "owner").toLowerCase().trim();
   if (!key) return { error: "Missing userName." };
+
+  const minted = require("./solana-key").current();
+  if (minted && (key === "owner" || SolanaWallet.isOwner(key))) {
+    return { userKey: key, address: minted.address, secretBase58: minted.secretBase58, secretArray: minted.secretArray,
+      warning: "This is a full private key. Anyone who has it can spend everything in this wallet." };
+  }
 
   let secret = null;
   const perAccountPath = path.join(USER_KEYS_DIR, `${key}.json`);

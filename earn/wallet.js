@@ -57,7 +57,11 @@ function base58Decode(str) {
 const keyFile = (p) => path.resolve(p || process.env.SOLANA_KEY_FILE || path.join(process.env.JARVIS_ROOT || process.cwd(), 'data', 'solana.json'));
 
 /** Create the wallet if absent. Returns { address, created }. */
+// the owner wallet from ../solana-key.js wins when it is loaded
+const owner = () => require('../solana-key').current();
+
 function ensure(p) {
+  if (!p && owner()) return { address: owner().address, created: false };
   const file = keyFile(p);
   if (fs.existsSync(file)) return { address: address(file), created: false };
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
@@ -74,6 +78,7 @@ function ensure(p) {
 }
 
 function address(p) {
+  if (!p && owner()) return owner().address;
   const j = JSON.parse(fs.readFileSync(keyFile(p), 'utf8'));
   if (!j.address) throw new Error('wallet file has no address');
   return j.address;
