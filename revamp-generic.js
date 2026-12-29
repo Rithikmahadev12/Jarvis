@@ -309,8 +309,9 @@ ${band}
 ${phone ? `<a class="big" href="${esc(telHref(b.phone))}">${esc(phone)}</a>` : `<a class="big" href="mailto:${esc(b.email)}">${esc(b.email)}</a>`}
 <p style="margin:0;max-width:34em;color:var(--muted)">${esc(c.contact.note)}</p>
 <div class="rows">
-<div><h3 class="mono">Where</h3><p>${esc(b.street || "")}</p><p>${esc([b.city, b.zip].filter(Boolean).join(", "))}</p>${mapsUrl ? `<p><a href="${esc(mapsUrl)}" rel="noopener">Open in maps</a></p>` : ""}</div>
-<div><h3 class="mono">Opening hours</h3><ul class="hours">${hours.map((h) => `<li><span class="d">${esc(h.label)}</span><span>${esc(h.text)}</span></li>`).join("")}</ul>${b.email ? `<p style="margin-top:14px"><a href="mailto:${esc(b.email)}">${esc(b.email)}</a></p>` : ""}</div>
+${b.street || b.city || b.zip ? `<div><h3 class="mono">Where</h3><p>${esc(b.street || "")}</p><p>${esc([b.city, b.zip].filter(Boolean).join(", "))}</p>${mapsUrl ? `<p><a href="${esc(mapsUrl)}" rel="noopener">Open in maps</a></p>` : ""}</div>` : ""}
+${hours.length ? `<div><h3 class="mono">Opening hours</h3><ul class="hours">${hours.map((h) => `<li><span class="d">${esc(h.label)}</span><span>${esc(h.text)}</span></li>`).join("")}</ul></div>` : ""}
+${phone && b.email ? `<div><h3 class="mono">Email</h3><p><a href="mailto:${esc(b.email)}">${esc(b.email)}</a></p></div>` : ""}
 </div>
 ${form}
 </div></section>

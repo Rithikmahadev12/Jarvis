@@ -155,8 +155,10 @@ function extractContact(html, host = "") {
 
   let email = "";
   const mail = h.match(/href=["']mailto:([^"'?]+)/i);
-  if (mail && !BAD_EMAIL.test(mail[1])) email = mail[1].trim();
-  if (!email) { const all = (h.match(EMAIL_RE) || []).filter(e => !BAD_EMAIL.test(e)); if (all.length) email = all[0]; }
+  // email-find rejects look-alikes such as Chrome's frame-…@mhtml.blink
+  const usable = e => !BAD_EMAIL.test(e) && require("./email-find").validateShape(e).ok;
+  if (mail && usable(mail[1].trim())) email = mail[1].trim();
+  if (!email) email = (h.match(EMAIL_RE) || []).find(usable) || "";
 
   let street = "", city = "", zip = "";
   const addr = ld && ld.address;
