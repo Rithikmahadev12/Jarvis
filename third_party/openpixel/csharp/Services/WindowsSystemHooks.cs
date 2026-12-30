@@ -3583,7 +3583,7 @@ namespace OpenPixel.Services
         private static readonly HashSet<string> BuiltInGameExes = new(StringComparer.OrdinalIgnoreCase)
         {
             "minecraft.windows.exe", "robloxplayerbeta.exe", "cs2.exe", "csgo.exe",
-            "valorant-win64-shipping.exe", "fortniteclient-win64-shipping.exe", "r5apex.exe",
+            "valorant-win64-shipping.exe", "fortniteclient-win64-shipping.exe", "geforcenow.exe", "r5apex.exe",
             "gta5.exe", "gtav.exe", "overwatch.exe", "league of legends.exe", "dota2.exe",
             "rocketleague.exe", "eldenring.exe", "cyberpunk2077.exe", "terraria.exe",
             "geometrydash.exe", "osu!.exe", "genshinimpact.exe", "starrail.exe",
