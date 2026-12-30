@@ -47,8 +47,8 @@ async function handleReply(text) {
     lines.push(`On it: ${rec.title}. Back shortly.`);
   }
 
+  // The caller sends this. Sending it here too delivered every "On it" twice.
   const reply = lines.join('\n');
-  if (send) { try { await send(reply); } catch { /* loss is not fatal */ } }
 
   // Kick the approved ones off the reply path so chat stays responsive.
   for (const id of kick) execute.run(id, { send }).catch(() => {});

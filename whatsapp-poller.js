@@ -605,7 +605,7 @@ async function processMessage(apiKey, account, text, photoBase64 = null, incomin
       new Promise((_, rej) => setTimeout(() => rej(new Error("LLM timed out after 240s")), 240_000)),
     ]);
     console.log(`[WA-POLLER] ${userKey}: LLM done in ${Date.now() - t0}ms (reply ${String(result?.reply || "").length} chars)`);
-    reply = result?.reply || "â€¦";
+    reply = result?.reply || `The AI sent back nothing, ${T}. Try that again.`;
   } catch (e) {
     console.error(`[WA-POLLER] LLM error for ${userKey}:`, e.message);
     reply = `Something went sideways on my end, ${T}. Give it a moment and try again.`;

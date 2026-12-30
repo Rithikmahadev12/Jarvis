@@ -43,19 +43,51 @@ const plan = (rec, chat) => ask(
 const CSP = '<meta charset="utf-8"><meta name="robots" content="noindex">'
   + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">';
 
+/** Why a reply is not a finished page, and what to tell the model next time. */
+function diagnose(text) {
+  if (!text.trim()) return { why: 'the AI sent back an empty reply', fix: 'Reply with the HTML itself, straight away.' };
+  if (/<!doctype html|<html/i.test(text)) {
+    return { why: 'the page was cut off before </html>', fix: 'Your page was cut off. Make it much shorter, with compact CSS, and end with </html>.' };
+  }
+  return {
+    why: `the AI replied with text instead of a page ("${text.trim().replace(/\s+/g, ' ').slice(0, 80)}")`,
+    fix: 'You replied without HTML. Reply with only one HTML document, starting <!doctype html> and ending </html>.',
+  };
+}
+
+// A dead key or spent quota will not get better by asking again.
+const HOPELESS = new Set(['AUTH', 'QUOTA', 'CHARGE']);
+const ATTEMPTS = 3;
+
 /** Build an approved idea into a finished page. Nothing is left for the owner to fill in. */
 async function build(rec, chat) {
-  const text = await ask(
-    'Make the finished deliverable for this idea as one complete, mobile-friendly HTML document with inline CSS. '
+  const system = 'Make the finished deliverable for this idea as one complete, mobile-friendly HTML document with inline CSS. '
     + 'No scripts, no links to outside files or images. No placeholders and nothing left for the owner to add. '
     + 'If it needs before/after examples or screenshots, draw both versions yourself with HTML and CSS, '
     + 'use invented businesses, and label them clearly as sample concepts, not client work. '
-    + 'Never invent clients, reviews or results. Reply with only the HTML.',
-    `${rec.title}\n${rec.why}`, chat, 8000);
-  const html = (text.match(/<!doctype html[\s\S]*<\/html>|<html[\s\S]*<\/html>/i) || [])[0];
-  if (!html) throw new Error('the AI did not return a finished page');
-  return html.replace(/<head[^>]*>|<html[^>]*>/i, (tag) => tag + CSP)
-    .replace(CSP + '<head>', '<head>' + CSP);
+    + 'Never invent clients, reviews or results. Reply with only the HTML.';
+  const failures = [];
+  let fix = '';
+  for (let n = 1; n <= ATTEMPTS; n++) {
+    let why;
+    try {
+      const text = await ask(fix ? `${system} ${fix}` : system, `${rec.title}\n${rec.why}`, chat, 8000);
+      const html = (text.match(/<!doctype html[\s\S]*<\/html>|<html[\s\S]*<\/html>/i) || [])[0];
+      if (html) {
+        return html.replace(/<head[^>]*>|<html[^>]*>/i, (tag) => tag + CSP)
+          .replace(CSP + '<head>', '<head>' + CSP);
+      }
+      ({ why, fix } = diagnose(text));
+    } catch (e) {
+      // Bugs in our own code go straight up, so they can be fixed rather than retried.
+      if (e instanceof TypeError && !e.inferway && !/fetch failed/i.test(e.message)) throw e;
+      if (e instanceof ReferenceError || HOPELESS.has(e.code)) throw e;
+      why = e.message;
+    }
+    console.warn(`[INITIATIVE] build attempt ${n}/${ATTEMPTS} failed: ${why}`);
+    failures.push(`try ${n}: ${why}`);
+  }
+  throw new Error(`no finished page after ${ATTEMPTS} tries.\n${failures.join('\n')}`);
 }
 
 /** Save the page under /sites and return its address. */

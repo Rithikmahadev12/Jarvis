@@ -10,6 +10,8 @@
  * Nothing here runs without a recorded "do" on the gate record.
  */
 
+const path = require('path');
+const crypto = require('crypto');
 const gate = require('../approval-gate');
 const state = require('./state');
 
@@ -30,6 +32,39 @@ function summarise(rec, results) {
   lines.push('', `Main is untouched.${died.backup ? ` Backup: ${died.backup}` : ''}`);
   if (passed) lines.push(`${passed} file${passed === 1 ? '' : 's'} did ship before it stopped.`);
   return lines.join('\n');
+}
+
+/** The first stack line inside this repo, for a crash that is a bug in the code. */
+function crashSite(e) {
+  if (!(e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError)) return null;
+  const root = path.join(__dirname, '..') + path.sep;
+  for (const line of String(e.stack || '').split('\n').slice(1)) {
+    const m = line.match(/\(?((?:[A-Za-z]:)?[^():]+):(\d+):\d+\)?\s*$/);
+    if (!m) continue;
+    const file = m[1].replace(/^\s*at\s+/, '');
+    if (!file.startsWith(root) || file.includes('node_modules')) continue;
+    return { relFilePath: file.slice(root.length).replace(/\\/g, '/'), line: Number(m[2]) };
+  }
+  return null;
+}
+
+/** Ask the owner to let Jarvis repair its own bug. Nothing changes without a "do". */
+function proposeFix(e) {
+  const at = crashSite(e);
+  if (!at) return '';
+  const where = `${at.relFilePath} line ${at.line}`;
+  if (require('../safe-deploy').isProtected(at.relFilePath)) {
+    return `\n\nThe bug is at ${where}. That file is locked against self-edits, so it needs you.`;
+  }
+  const id = crypto.randomBytes(5).toString('hex');
+  const bug = `${e.name}: ${e.message} at ${where}`;
+  const made = gate.requestIdea({
+    id, key: 'selffix', title: `Fix my bug in ${at.relFilePath}`, why: bug,
+    targets: [{ relFilePath: at.relFilePath, bugDescription: bug }],
+  });
+  if (!made.ok) return `\n\nThe bug is at ${where}, but I couldn't queue a fix: ${made.reason}`;
+  state.record({ id, title: `Fix my bug in ${at.relFilePath}`, why: bug });
+  return `\n\nThat is a bug in my code: ${bug}\n"do ${id}" lets me fix it (guards run before it ships). "skip ${id}" leaves it.`;
 }
 
 /**
@@ -60,7 +95,11 @@ async function run(id, { safeDeploy, send = null } = {}) {
       const brain = require('./brain');
       const url = brain.save(id, await brain.build(rec));
       report = `✅ Built "${rec.title}". It's finished, nothing for you to add:\n${url}`;
-    } catch (e) { ok = false; report = `I couldn't build "${rec.title}": ${e.message}`; }
+    } catch (e) {
+      ok = false;
+      report = `I couldn't build "${rec.title}": ${e.message}`;
+      try { report += proposeFix(e); } catch (err) { report += `\n\nI also couldn't queue a self-fix: ${err.message}`; }
+    }
     gate.finishIdea(id, ok ? 'shipped' : 'failed', report);
     state.outcome(id, ok ? 'built' : 'failed', report);
     if (send) { try { await send(report); } catch { /* loss is not fatal */ } }
